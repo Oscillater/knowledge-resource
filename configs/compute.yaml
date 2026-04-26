@@ -1,0 +1,51 @@
+# 模块运行位置路由表
+#
+# backend 取值：
+#   server  — 必须在服务器 GPU 上跑
+#   api     — 走云 API（不耗本地算力，本地也能调用）
+#   mock    — 用假数据/桩函数（仅 pytest 单测）
+#
+# Phase L 阶段：所有 server 模块在本地用 mock 替身写接口和单测
+# 服务器到手后只需把对应行从 mock/api 切到 server
+
+modules:
+  # 检索（含 BM25 + BGE-small 双路 + BGE-Reranker）
+  retrieval:        server
+
+  # 生成回答（D&A 框架的输入）
+  generation:       api          # DashScope Qwen2.5-7B API；S 轨可改 server
+  longcite:         server       # 无公有 API，必须服务器
+
+  # 原子事实分解
+  decompose:        api          # DeepSeek-V3
+
+  # 三信号
+  signal_sim:       server       # BGE-small 嵌入
+  signal_nli:       api          # GPT-4o-mini judge；S 轨可改 server DeBERTa
+  signal_jsd:       server       # 必须服务器，需 logits/hidden state
+
+  # 数据构造
+  paraphrase_gen:   api          # 改写测试集（Claude 3.5 Sonnet / GPT-4o）
+
+  # 评估辅助
+  judge:            api          # GPT-4o-mini
+
+# 单测专用 backend（pytest 启用）
+test_backend: mock
+
+# API endpoint 占位（真实值放 .env，不入库）
+api:
+  deepseek:
+    base_url: https://api.deepseek.com
+    model: deepseek-chat
+    env_key: DEEPSEEK_API_KEY
+  dashscope:
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    model: qwen2.5-7b-instruct
+    env_key: DASHSCOPE_API_KEY
+  anthropic:
+    model: claude-3-5-sonnet-latest
+    env_key: ANTHROPIC_API_KEY
+  openai:
+    model: gpt-4o-mini
+    env_key: OPENAI_API_KEY

@@ -1,0 +1,32 @@
+# 本地开发环境 — 仅用于写代码、单测、调用 API 客户端
+# 不装 GPU torch / vllm / autoawq —— 本地不跑任何模型推理
+name: kr-local
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      # 轻量基础（仅供 import 检查与数据处理）
+      - pydantic>=2.5
+      - pyyaml>=6.0
+      - tqdm
+      - pandas
+      - numpy
+      - rank-bm25
+
+      # API 客户端（这些只是 HTTP 客户端，不耗本地算力）
+      - openai>=1.40
+      - anthropic>=0.40
+      - dashscope>=1.20
+
+      # 评估 & Demo
+      - gradio>=4.40
+      - pytest>=8.0
+      - pytest-mock
+
+      # 数据集加载（不下载模型）
+      - datasets>=2.20
+
+      # 类型提示与类
+      - typing-extensions

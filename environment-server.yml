@@ -1,0 +1,42 @@
+# 服务器环境 — 申请到 GPU 后部署
+# 包含所有真实模型推理依赖：Qwen2.5-7B-AWQ vLLM、LongCite-8B、DeBERTa NLI、BGE 嵌入、JSD hook
+name: kr-server
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      # PyTorch + CUDA 12.1
+      - --extra-index-url https://download.pytorch.org/whl/cu121
+      - torch==2.4.0
+      - torchvision
+
+      # 推理引擎
+      - vllm>=0.6.0
+      - autoawq>=0.2.6
+      - accelerate>=0.33
+      - bitsandbytes>=0.43
+
+      # Transformers 生态（GPU 后端）
+      - transformers>=4.45
+      - sentence-transformers>=3.0
+      - tokenizers
+      - safetensors
+      - einops
+
+      # 检索
+      - faiss-gpu
+      - rank-bm25
+
+      # 与 local 共享的基础（保持版本一致便于代码兼容）
+      - pydantic>=2.5
+      - pyyaml>=6.0
+      - tqdm
+      - pandas
+      - numpy
+      - datasets>=2.20
+      - openai>=1.40
+      - anthropic>=0.40
+      - dashscope>=1.20
+      - pytest>=8.0
