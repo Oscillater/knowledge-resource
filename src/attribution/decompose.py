@@ -1,0 +1,107 @@
+"""Atomic-fact decomposition.
+
+Mock-First: `MockDecomposer` is a pure-rule splitter that runs without any
+network. `LLMDecomposer` calls DeepSeek-V3 (OpenAI-compatible endpoint) and
+is gated by `pytest.mark.api` in tests.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from abc import ABC, abstractmethod
+
+from src.data.schema import AtomicFact
+
+# Chinese + English sentence delimiters
+_SENT_SPLIT = re.compile(r"(?<=[。！？!?])|(?<=;)|(?<=；)")
+# Intra-sentence connectives that often introduce a new atomic fact
+_CONJ_SPLIT = re.compile(r"(?<=并且)|(?<=然后)|(?<=而且)|(?<=同时)|(?<=另外)|(?<=以及)")
+_MIN_LEN = 5
+
+
+class Decomposer(ABC):
+    """Decompose an answer string into atomic facts."""
+
+    @abstractmethod
+    def decompose(self, answer: str) -> list[AtomicFact]: ...
+
+
+class MockDecomposer(Decomposer):
+    """Rule-based decomposer: split on sentence + connective boundaries."""
+
+    def decompose(self, answer: str) -> list[AtomicFact]:
+        if not answer or not answer.strip():
+            return []
+        atoms: list[AtomicFact] = []
+        sent_idx = 0
+        for sent in _SENT_SPLIT.split(answer):
+            sent = sent.strip()
+            if not sent:
+                continue
+            for piece in _CONJ_SPLIT.split(sent):
+                piece = piece.strip(" ，,。.；;\t")
+                if len(piece) < _MIN_LEN:
+                    continue
+                atoms.append(
+                    AtomicFact(
+                        atom_id=f"a{len(atoms)}",
+                        text=piece,
+                        source_sentence_idx=sent_idx,
+                    )
+                )
+            sent_idx += 1
+        return atoms
+
+
+# ---------------------------------------------------------------------------
+# LLM-backed implementation
+# ---------------------------------------------------------------------------
+
+DECOMPOSE_PROMPT = """你是一个事实分解专家。请把下面的回答拆解为不可再分的原子事实，每行一条，去除主观评价与连接词。只输出原子事实，不要编号。
+
+回答：
+{answer}
+"""
+
+
+class LLMDecomposer(Decomposer):
+    """DeepSeek-V3 backed decomposer.
+
+    Uses OpenAI-compatible client. Requires env var `DEEPSEEK_API_KEY`.
+    """
+
+    def __init__(
+        self,
+        base_url: str = "https://api.deepseek.com",
+        model: str = "deepseek-chat",
+        env_key: str = "DEEPSEEK_API_KEY",
+        timeout: float = 30.0,
+    ):
+        self.base_url = base_url
+        self.model = model
+        self.env_key = env_key
+        self.timeout = timeout
+
+    def decompose(self, answer: str) -> list[AtomicFact]:
+        from openai import OpenAI  # local import to keep mock path import-light
+
+        api_key = os.environ.get(self.env_key)
+        if not api_key:
+            raise RuntimeError(
+                f"{self.env_key} not set; LLMDecomposer requires DeepSeek API key."
+            )
+        client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=self.timeout)
+        resp = client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": DECOMPOSE_PROMPT.format(answer=answer)}],
+            temperature=0.0,
+        )
+        text = resp.choices[0].message.content or ""
+        atoms: list[AtomicFact] = []
+        for i, line in enumerate(text.splitlines()):
+            line = line.strip(" -·•\t")
+            if len(line) < _MIN_LEN:
+                continue
+            atoms.append(AtomicFact(atom_id=f"a{i}", text=line))
+        return atoms

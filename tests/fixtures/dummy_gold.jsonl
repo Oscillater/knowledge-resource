@@ -1,0 +1,3 @@
+{"sample_id": "s1", "question": "q1", "docs": [], "answer": "a1", "gold_citations": [{"chunk_ids": ["d1::c0", "d1::c1"], "atom_id": "a0", "relation": "quotation"}, {"chunk_ids": ["d1::c2"], "atom_id": "a1", "relation": "compression"}]}
+{"sample_id": "s2", "question": "q2", "docs": [], "answer": "a2", "gold_citations": [{"chunk_ids": ["d2::c0"], "atom_id": "a0", "relation": "quotation"}]}
+{"sample_id": "s3", "question": "q3", "docs": [], "answer": "a3", "gold_citations": [{"chunk_ids": ["d3::c0", "d3::c1"], "atom_id": "a0", "relation": "inference"}]}

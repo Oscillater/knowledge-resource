@@ -12,3 +12,27 @@ RAG 场景下针对"改写 / 压缩 / 推理"鲁棒的细粒度知识溯源研�
 ## 重要说明
 
 本地不跑任何模型推理。所有真实推理（生成 / NLI / 嵌入 / JSD）走服务器或 API。本地仅用于写代码、单测、Mock。
+
+## 快速开始（uv 管理本地 Python 环境）
+
+```bash
+uv python install 3.10
+uv sync                              # base + dev
+uv sync --extra cpu-models           # 需要 BGE / DeBERTa CPU smoke 时再装
+
+uv run pytest                        # 全 mock，秒级
+uv run pytest -m slow                # 可选：CPU 真模型 smoke
+uv run pytest -m api                 # 可选：API 调用（需 env keys）
+
+# 评估管线 dry-run
+uv run python scripts/run_eval.py \
+  --predictions tests/fixtures/dummy_predictions.jsonl \
+  --gold        tests/fixtures/dummy_gold.jsonl \
+  --level atom \
+  --out results/dummy.json
+
+# 生成改写测试集（Mock 版，3 类 × 70 条）
+uv run python -m src.data.paraphrase_mock --out data/paraphrase_testset/mock.jsonl
+```
+
+`environment-local.yml` 已 deprecated，仅作历史参考。

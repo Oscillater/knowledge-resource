@@ -1,0 +1,76 @@
+[project]
+name = "knowledge-resource"
+version = "0.1.0"
+description = "D&A framework: fine-grained knowledge attribution for RAG (paraphrase-robust)."
+readme = "README.md"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "pydantic>=2.5",
+    "pyyaml>=6.0",
+    "tqdm",
+    "pandas",
+    "numpy",
+    "rank-bm25",
+    "openai>=1.40",
+    "anthropic>=0.40",
+    "dashscope>=1.20",
+    "gradio>=4.40",
+    "datasets>=2.20",
+    "typing-extensions",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-mock",
+    "ruff",
+    "mypy",
+]
+# CPU-only model wheels for BGE-small / DeBERTa-v3-base smoke tests.
+# Install on demand:  uv sync --extra cpu-models
+cpu-models = [
+    "torch>=2.2",
+    "sentence-transformers>=3.0",
+    "transformers>=4.40",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+
+[tool.uv]
+# Default-install the dev extra so `uv sync` gives a usable workstation.
+dev-dependencies = [
+    "pytest>=8.0",
+    "pytest-mock",
+    "ruff",
+    "mypy",
+]
+
+# Pin torch to PyTorch's CPU wheel index (only consulted when `cpu-models` extra is requested).
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "slow: real CPU model smoke tests (BGE / DeBERTa); not run by default",
+    "api: tests that hit external APIs; require env keys",
+]
+addopts = "-m 'not slow and not api'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
