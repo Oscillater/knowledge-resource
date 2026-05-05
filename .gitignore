@@ -28,8 +28,15 @@ env/
 # Data & results
 data/*/raw/
 data/*/cache/
+# LongCite-45k 真数据（14GB，下到服务器，不入库）
+data/longbench_cite/*.jsonl
+data/longbench_cite/*.raw.jsonl
+# 改写测试集（mock 可重生成，llm 版含 API 输出）
+data/paraphrase_testset/*.jsonl
 results/*.json
 results/*.jsonl
+results/*.usage.txt
+results/*.errors.jsonl
 *.csv.gz
 
 # Secrets

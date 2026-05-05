@@ -89,19 +89,23 @@ class LLMJudgeNLI(SignalScorer):
     def __init__(
         self,
         base_url: str | None = None,
-        model: str = "gpt-4o-mini",
+        model: str | None = None,
         env_key: str = "OPENAI_API_KEY",
     ):
-        self.base_url = base_url
-        self.model = model
+        self.base_url = base_url or os.environ.get("YUNWU_BASE_URL")
+        self.model = model or os.environ.get("JUDGE_MODEL") or "gpt-4o-mini"
         self.env_key = env_key
 
     def score(self, atom: str, chunk: str) -> float:
         from openai import OpenAI
 
-        api_key = os.environ.get(self.env_key)
+        from src.telemetry.token_tracker import get_tracker
+
+        api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get(self.env_key)
         if not api_key:
-            raise RuntimeError(f"{self.env_key} not set; LLMJudgeNLI requires API key.")
+            raise RuntimeError(
+                f"Neither YUNWU_API_KEY nor {self.env_key} is set; LLMJudgeNLI requires an API key."
+            )
         client = OpenAI(api_key=api_key, base_url=self.base_url)
         resp = client.chat.completions.create(
             model=self.model,
@@ -109,6 +113,7 @@ class LLMJudgeNLI(SignalScorer):
             temperature=0.0,
             max_tokens=4,
         )
+        get_tracker().record_response(self.model, resp)
         verdict = (resp.choices[0].message.content or "").strip().lower()
         if "entail" in verdict:
             return 1.0

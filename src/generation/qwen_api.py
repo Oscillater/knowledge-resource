@@ -27,23 +27,36 @@ class QwenAPIGenerator(Generator):
 
     def __init__(
         self,
-        base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        model: str = "qwen2.5-7b-instruct",
+        base_url: str | None = None,
+        model: str | None = None,
         env_key: str = "DASHSCOPE_API_KEY",
         timeout: float = 60.0,
     ) -> None:
-        self.base_url = base_url
-        self.model = model
+        # Env-overridable: YUNWU_BASE_URL + YUNWU_API_KEY take precedence,
+        # falling back to the per-vendor defaults / env_key for back-compat.
+        self.base_url = (
+            base_url
+            or os.environ.get("YUNWU_BASE_URL")
+            or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        )
+        self.model = (
+            model
+            or os.environ.get("QWEN_API_MODEL")
+            or "qwen2.5-7b-instruct"
+        )
         self.env_key = env_key
         self.timeout = timeout
 
     def generate(self, question: str, chunks: list[Chunk]) -> str:
         from openai import OpenAI  # local import
 
-        api_key = os.environ.get(self.env_key)
+        from src.telemetry.token_tracker import get_tracker
+
+        api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get(self.env_key)
         if not api_key:
             raise RuntimeError(
-                f"{self.env_key} not set; QwenAPIGenerator requires DashScope API key."
+                f"Neither YUNWU_API_KEY nor {self.env_key} is set; "
+                "QwenAPIGenerator requires an API key."
             )
         context = "\n".join(f"[{c.chunk_id}] {c.text}" for c in chunks)
         client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=self.timeout)
@@ -52,4 +65,5 @@ class QwenAPIGenerator(Generator):
             messages=[{"role": "user", "content": _PROMPT.format(question=question, context=context)}],
             temperature=0.0,
         )
+        get_tracker().record_response(self.model, resp)
         return resp.choices[0].message.content or ""

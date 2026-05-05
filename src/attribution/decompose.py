@@ -73,23 +73,34 @@ class LLMDecomposer(Decomposer):
 
     def __init__(
         self,
-        base_url: str = "https://api.deepseek.com",
-        model: str = "deepseek-chat",
+        base_url: str | None = None,
+        model: str | None = None,
         env_key: str = "DEEPSEEK_API_KEY",
         timeout: float = 30.0,
     ):
-        self.base_url = base_url
-        self.model = model
+        self.base_url = (
+            base_url
+            or os.environ.get("YUNWU_BASE_URL")
+            or "https://api.deepseek.com"
+        )
+        self.model = (
+            model
+            or os.environ.get("DECOMPOSE_MODEL")
+            or "deepseek-chat"
+        )
         self.env_key = env_key
         self.timeout = timeout
 
     def decompose(self, answer: str) -> list[AtomicFact]:
         from openai import OpenAI  # local import to keep mock path import-light
 
-        api_key = os.environ.get(self.env_key)
+        from src.telemetry.token_tracker import get_tracker
+
+        api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get(self.env_key)
         if not api_key:
             raise RuntimeError(
-                f"{self.env_key} not set; LLMDecomposer requires DeepSeek API key."
+                f"Neither YUNWU_API_KEY nor {self.env_key} is set; "
+                "LLMDecomposer requires an API key."
             )
         client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=self.timeout)
         resp = client.chat.completions.create(
@@ -97,6 +108,7 @@ class LLMDecomposer(Decomposer):
             messages=[{"role": "user", "content": DECOMPOSE_PROMPT.format(answer=answer)}],
             temperature=0.0,
         )
+        get_tracker().record_response(self.model, resp)
         text = resp.choices[0].message.content or ""
         atoms: list[AtomicFact] = []
         for i, line in enumerate(text.splitlines()):

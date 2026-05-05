@@ -16,6 +16,7 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import re
 from pathlib import Path
@@ -148,17 +149,67 @@ class MockParaphraser:
 
 
 class LLMParaphraser:
-    """Placeholder for the API-backed paraphraser (Claude / GPT-4o).
+    """API-backed paraphraser via OpenAI-compatible endpoint (Yunwu / Claude / GPT-4o).
 
-    Wired in after the API key lands; intentionally raises so callers
-    don't silently fall back to mock data in production runs.
+    Reads ``YUNWU_API_KEY`` + ``YUNWU_BASE_URL`` (or ``env_key`` fallback). Three
+    prompt templates, one per kind. Network calls are lazy — constructing this
+    object never hits the wire, so unit tests can import it freely.
     """
 
-    def __init__(self, api_cfg: dict | None = None):
-        self.api_cfg = api_cfg or {}
+    PROMPTS: dict[str, str] = {
+        "synonym": (
+            "请用同义改写下面这段中文文本：保持原意与事实不变，但替换词汇、调整语序，"
+            "整体长度与原文相近。只输出改写后的文本，不要解释。\n\n原文：\n{text}\n"
+        ),
+        "compress": (
+            "请将下面这段中文文本压缩到 50% 以内，去除修饰语与冗余信息，保留核心事实。"
+            "只输出压缩后的文本，不要解释。\n\n原文：\n{text}\n"
+        ),
+        "inference": (
+            "请基于下面这段中文文本，写一句承接性的推理结论：用「因此」「这意味着」"
+            "「由此可知」之类的连接词把原文事实重新组织成 1-2 句新表述，可以隐含原文未"
+            "明说但显然成立的结论。只输出新表述，不要解释。\n\n原文：\n{text}\n"
+        ),
+    }
 
-    def paraphrase(self, text: str, kind: Kind) -> str:  # pragma: no cover
-        raise NotImplementedError("LLMParaphraser awaits API key (TODO §L1 后期)")
+    def __init__(
+        self,
+        base_url: str | None = None,
+        model: str | None = None,
+        env_key: str = "OPENAI_API_KEY",
+        timeout: float = 30.0,
+    ):
+        self.base_url = base_url or os.environ.get("YUNWU_BASE_URL")
+        self.model = (
+            model
+            or os.environ.get("PARAPHRASE_MODEL")
+            or "gpt-4o-mini"
+        )
+        self.env_key = env_key
+        self.timeout = timeout
+
+    def paraphrase(self, text: str, kind: Kind) -> str:
+        from openai import OpenAI  # lazy import
+
+        from src.telemetry.token_tracker import get_tracker
+
+        if kind not in self.PROMPTS:
+            raise ValueError(f"unknown kind: {kind}")
+        api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get(self.env_key)
+        if not api_key:
+            raise RuntimeError(
+                f"Neither YUNWU_API_KEY nor {self.env_key} is set; "
+                "LLMParaphraser requires an API key."
+            )
+        client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=self.timeout)
+        resp = client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": self.PROMPTS[kind].format(text=text)}],
+            temperature=0.3,
+        )
+        get_tracker().record_response(self.model, resp)
+        out = (resp.choices[0].message.content or "").strip()
+        return out or text  # never silently return empty
 
 
 # ---------------------------------------------------------------------------
@@ -194,12 +245,16 @@ def build_mock_testset(
     n_per_kind: int = 70,
     out_path: str | Path | None = None,
     seed: int = 0,
+    paraphraser: "Paraphraser | None" = None,
 ) -> list[Sample]:
     """Build a paraphrase test set from seed texts.
 
     For each kind we cycle through `seeds` until reaching `n_per_kind` samples.
     Each sample's gold_citations point at the source chunk so downstream
     eval can compare predictions against the seed paragraph.
+
+    `paraphraser` defaults to a fresh `MockParaphraser`; pass `LLMParaphraser()`
+    to drive the API-backed engine.
     """
     seed_list = list(seeds) if seeds is not None else SEED_TEXTS
     if not seed_list:
@@ -211,7 +266,7 @@ def build_mock_testset(
         "compress": "compression",
         "inference": "inference",
     }
-    pp = MockParaphraser(seed=seed)
+    pp: Paraphraser = paraphraser if paraphraser is not None else MockParaphraser(seed=seed)
     samples: list[Sample] = []
     for kind in ("synonym", "compress", "inference"):
         for i in range(n_per_kind):
@@ -250,6 +305,12 @@ def _main() -> None:
     p.add_argument("--out", dest="out_path", required=True)
     p.add_argument("--n", type=int, default=70, help="samples per kind")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--engine",
+        choices=("mock", "llm"),
+        default="mock",
+        help="mock = rule-based (default); llm = LLMParaphraser via YUNWU_API_KEY",
+    )
     args = p.parse_args()
 
     seeds: list[str] | None = None
@@ -267,8 +328,19 @@ def _main() -> None:
             except Exception:
                 seeds.append(line)
 
-    samples = build_mock_testset(seeds=seeds, n_per_kind=args.n, out_path=args.out_path, seed=args.seed)
-    print(f"wrote {len(samples)} samples to {args.out_path}")
+    pp: Paraphraser
+    if args.engine == "llm":
+        pp = LLMParaphraser()
+    else:
+        pp = MockParaphraser(seed=args.seed)
+    samples = build_mock_testset(
+        seeds=seeds,
+        n_per_kind=args.n,
+        out_path=args.out_path,
+        seed=args.seed,
+        paraphraser=pp,
+    )
+    print(f"wrote {len(samples)} samples to {args.out_path}  (engine={args.engine})")
 
 
 if __name__ == "__main__":
