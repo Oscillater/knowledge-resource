@@ -1,39 +1,63 @@
-"""Qwen2.5-7B-Instruct via DashScope OpenAI-compatible endpoint.
+"""Qwen via OpenAI-compatible endpoint, using the official LongBench-Cite
+one-shot prompt for paper-faithful baseline reproduction.
 
-Lazy-imports `openai` to keep the mock import path light.
+Behavior mirrors `THUDM/LongCite/LongBench-Cite/pred_one_shot.py:104-125`:
+  * Build context as ``"<C0>" + sent0 + "<C1>" + sent1 + ...`` using
+    `text_split_by_punctuation`.
+  * Substitute into the vendored `one_shot_prompt.txt` template.
+  * Single user message; temperature=1.0; max_tokens=1024.
+  * Repair `"statement>..."` (missing leading `<`) edge case.
+
+The prompt template is vendored verbatim at
+``src/generation/prompts/longbench_cite_one_shot.txt``.
 """
 
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from src.data.schema import Chunk
+from src.utils.text_split import text_split_by_punctuation
 
 from .base import Generator
 
-_PROMPT = """你是一位严谨的助手。请基于下面的材料回答问题，并对每条结论用方括号给出引用编号（例如 [c1]）。
-仅使用材料中的信息，未提及内容请回答"材料未涵盖"。
+_PROMPT_PATH = Path(__file__).parent / "prompts" / "longbench_cite_one_shot.txt"
+_PROMPT_TEMPLATE: str | None = None
 
-问题：{question}
 
-材料：
-{context}
+def _load_prompt() -> str:
+    global _PROMPT_TEMPLATE
+    if _PROMPT_TEMPLATE is None:
+        _PROMPT_TEMPLATE = _PROMPT_PATH.read_text(encoding="utf-8")
+    return _PROMPT_TEMPLATE
 
-回答："""
+
+def _build_passage(context: str) -> str:
+    """Number sentences with `<Ci>` markers, mirroring pred_one_shot.py:109-114."""
+    sents = text_split_by_punctuation(context, return_dict=True)
+    if not sents:
+        return context
+    passage = ""
+    for i, c in enumerate(sents):
+        st, ed = c["start_idx"], c["end_idx"]
+        ed = sents[i + 1]["start_idx"] if i < len(sents) - 1 else len(context)
+        passage += f"<C{i}>" + context[st:ed]
+    return passage
 
 
 class QwenAPIGenerator(Generator):
-    """DashScope Qwen2.5-7B-Instruct (OpenAI-compatible)."""
+    """OpenAI-compatible chat client (Qwen via yunwu by default)."""
 
     def __init__(
         self,
         base_url: str | None = None,
         model: str | None = None,
         env_key: str = "DASHSCOPE_API_KEY",
-        timeout: float = 60.0,
+        timeout: float = 120.0,
+        temperature: float = 1.0,
+        max_tokens: int = 1024,
     ) -> None:
-        # Env-overridable: YUNWU_BASE_URL + YUNWU_API_KEY take precedence,
-        # falling back to the per-vendor defaults / env_key for back-compat.
         self.base_url = (
             base_url
             or os.environ.get("YUNWU_BASE_URL")
@@ -46,9 +70,19 @@ class QwenAPIGenerator(Generator):
         )
         self.env_key = env_key
         self.timeout = timeout
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+
+    def build_prompt(self, question: str, context: str) -> str:
+        passage = _build_passage(context)
+        return (
+            _load_prompt()
+            .replace("<<context>>", passage)
+            .replace("<<question>>", question)
+        )
 
     def generate(self, question: str, chunks: list[Chunk]) -> str:
-        from openai import OpenAI  # local import
+        from openai import OpenAI
 
         from src.telemetry.token_tracker import get_tracker
 
@@ -58,12 +92,22 @@ class QwenAPIGenerator(Generator):
                 f"Neither YUNWU_API_KEY nor {self.env_key} is set; "
                 "QwenAPIGenerator requires an API key."
             )
-        context = "\n".join(f"[{c.chunk_id}] {c.text}" for c in chunks)
+        # Concatenate chunk texts as the context passed to the model. The
+        # pipeline's `api` branch packs the full document into a single chunk,
+        # so this matches the official full-context one-shot setting.
+        context = "".join(c.text for c in chunks)
+        prompt = self.build_prompt(question, context)
+
         client = OpenAI(api_key=api_key, base_url=self.base_url, timeout=self.timeout)
         resp = client.chat.completions.create(
             model=self.model,
-            messages=[{"role": "user", "content": _PROMPT.format(question=question, context=context)}],
-            temperature=0.0,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
         )
         get_tracker().record_response(self.model, resp)
-        return resp.choices[0].message.content or ""
+        out = resp.choices[0].message.content or ""
+        # Edge case from pred_one_shot.py:122-123
+        if out.startswith("statement>"):
+            out = "<" + out
+        return out

@@ -12,6 +12,8 @@ def test_run_eval_dummy(tmp_path):
         [
             sys.executable,
             str(ROOT / "scripts" / "run_eval.py"),
+            "--scorer",
+            "prf",
             "--predictions",
             str(ROOT / "tests" / "fixtures" / "dummy_predictions.jsonl"),
             "--gold",

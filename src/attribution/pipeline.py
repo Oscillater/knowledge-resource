@@ -4,6 +4,14 @@ Backend switch:
   * "mock"      — pure-CPU heuristics, no network. Default for Demo + tests.
   * "api"       — generator/decompose/NLI via cloud API; Sim via BGE; JSD still mock.
   * "local_gpu" — server stack (vLLM Qwen + DeBERTa NLI + real JSD). Phase S only.
+
+Output format aligns with the official LongBench-Cite prediction record
+(`pred_sft.py:40-48`): `{idx, dataset, query, answer, few_shot_scores,
+prediction (raw), statements (postprocessed)}`.
+
+D&A signal fusion is temporarily disabled here while we reproduce the official
+baseline. Re-enabling on the new Statement format is a follow-up
+(see plan: "Statement-format fusion").
 """
 
 from __future__ import annotations
@@ -13,16 +21,18 @@ from typing import Literal
 
 from src.attribution.decompose import Decomposer, LLMDecomposer, MockDecomposer
 from src.attribution.fusion import DynamicFusion
+from src.attribution.postprocess import postprocess
 from src.attribution.signals.base import SignalScorer
 from src.attribution.signals.jsd import MockJSD
 from src.attribution.signals.nli import LLMJudgeNLI, MockNLI
 from src.attribution.signals.sim import BGESim, MockSim
-from src.data.schema import Citation, Chunk, Prediction, Sample
+from src.data.schema import Chunk, Prediction, Sample, Statement
 from src.generation.base import Generator
 from src.generation.mock_generator import MockGenerator
 from src.generation.qwen_api import QwenAPIGenerator
 from src.retrieval.base import Retriever
 from src.retrieval.mock_retriever import MockRetriever
+from src.utils.text_split import text_split_by_punctuation
 
 Backend = Literal["mock", "api", "local_gpu"]
 
@@ -50,8 +60,6 @@ class Pipeline:
             self.sim = MockSim()
             self.nli = MockNLI()
         elif b == "api":
-            # Sim still mock-friendly (BGE needs cpu-models extra). Defer the
-            # heavy import until index/score is actually called.
             self.retriever = MockRetriever()
             self.generator = QwenAPIGenerator()
             self.decomposer = LLMDecomposer()
@@ -63,39 +71,50 @@ class Pipeline:
             )
         else:
             raise ValueError(f"unknown compute_backend: {b!r}")
-        # JSD always mock in Phase L.
         self.jsd = MockJSD()
         self.fusion = DynamicFusion()
 
     def run(self, sample: Sample) -> Prediction:
-        # 1. Retrieve.
-        self.retriever.index(sample.docs)
-        chunks: list[Chunk] = self.retriever.retrieve(sample.question, k=self.top_k)
+        # 1. Build context + chunks.
+        if self.compute_backend == "api" and sample.docs:
+            # Official LongBench-Cite one-shot path: feed the full document.
+            full = sample.docs[0]
+            context = full.text
+            chunks = [
+                Chunk(
+                    chunk_id=f"{full.doc_id}::full",
+                    doc_id=full.doc_id,
+                    text=context,
+                    span=(0, len(context)),
+                )
+            ]
+        else:
+            self.retriever.index(sample.docs)
+            chunks = self.retriever.retrieve(sample.question, k=self.top_k)
+            context = "".join(c.text for c in chunks)
 
-        # 2. Generate (or reuse provided answer).
-        answer = sample.answer or self.generator.generate(sample.question, chunks)
+        # 2. Generate raw answer with `<statement>...<cite>[s-e]</cite></statement>`.
+        raw = self.generator.generate(sample.question, chunks)
 
-        # 3. Decompose into atomic facts.
-        atoms = self.decomposer.decompose(answer)
+        # 3. Postprocess into official statements list.
+        sents_raw = text_split_by_punctuation(context, return_dict=True)
+        # Tag each sentence with `c_idx` (already set by text_split) — postprocess
+        # only requires `start_idx / end_idx / content / c_idx`.
+        try:
+            statements_raw = postprocess(raw, context, sents_raw)
+        except Exception:
+            statements_raw = []
 
-        # 4. Score each (atom, chunk) and fuse.
-        cits: list[Citation] = []
-        for atom in atoms:
-            kept: list[str] = []
-            for c in chunks:
-                signals = {
-                    "sim": float(self.sim.score(atom.text, c.text)),
-                    "nli": float(self.nli.score(atom.text, c.text)),
-                    "jsd": float(self.jsd.score(atom.text, c.text)),
-                }
-                score, _ = self.fusion.fuse(signals)
-                if score >= self.decision_threshold:
-                    kept.append(c.chunk_id)
-            if kept:
-                cits.append(Citation(chunk_ids=kept, atom_id=atom.atom_id))
+        statements = [Statement(**s) for s in statements_raw]
 
+        meta = sample.meta or {}
         return Prediction(
             sample_id=sample.sample_id,
-            predicted_citations=cits,
-            scores={"answer_len": float(len(answer)), "n_atoms": float(len(atoms))},
+            idx=int(meta.get("idx", 0)),
+            dataset=str(meta.get("dataset", "")),
+            query=sample.question,
+            answer=sample.answer or "",
+            few_shot_scores=meta.get("few_shot_scores", []) or [],
+            prediction=raw,
+            statements=statements,
         )

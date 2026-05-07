@@ -25,9 +25,20 @@ def test_pipeline_mock_returns_prediction():
     pred = p.run(_sample())
     assert isinstance(pred, Prediction)
     assert pred.sample_id == "s1"
-    # Mock generator + decomposer should produce at least one atom citation.
-    # (Even if all signals are weak, the structure must be valid.)
-    assert isinstance(pred.predicted_citations, list)
+    # Official LongBench-Cite format
+    assert pred.prediction != ""
+    assert "<statement>" in pred.prediction
+    assert isinstance(pred.statements, list)
+    assert len(pred.statements) >= 1
+
+
+def test_pipeline_mock_passes_meta_into_prediction():
+    s = _sample()
+    s.meta = {"idx": 42, "dataset": "hotpotqa", "few_shot_scores": [{"foo": 1}]}
+    pred = Pipeline(compute_backend="mock").run(s)
+    assert pred.idx == 42
+    assert pred.dataset == "hotpotqa"
+    assert pred.few_shot_scores == [{"foo": 1}]
 
 
 def test_pipeline_local_gpu_raises():

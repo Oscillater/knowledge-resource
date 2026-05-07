@@ -2,7 +2,9 @@
   "permissions": {
     "allow": [
       "WebFetch(domain:arxiv.org)",
-      "Bash(ls \"d:\\\\\\\\Project\\\\\\\\knowledge-resource\")"
+      "Bash(ls \"d:\\\\\\\\Project\\\\\\\\knowledge-resource\")",
+      "Bash(ssh -p 10023 chengyichun_intern@60.28.106.46 'tmux capture-pane -t kr:0 -p | tail -15')",
+      "Read(//d/Project/LongCite/**)"
     ]
   }
 }

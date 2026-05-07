@@ -1,7 +1,7 @@
 """Run the attribution Pipeline end-to-end on a sample JSONL.
 
 Reads `Sample` records from JSONL (already in internal schema; e.g. produced
-by `src.data.longbench_cite.load_longcite_45k` after dumping to JSONL),
+by dumping `src.data.longbench_cite.load_longbench_cite(...)` to JSONL),
 runs `Pipeline(backend).run(sample)` for each, writes `Prediction` JSONL.
 
 Pair with `scripts/run_eval.py` for metrics.

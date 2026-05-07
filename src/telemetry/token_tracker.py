@@ -3,12 +3,11 @@
 A process-wide singleton that the four Yunwu-backed clients
 (`QwenAPIGenerator`, `LLMDecomposer`, `LLMJudgeNLI`, `LLMParaphraser`)
 report into. Used by `scripts/run_pipeline.py` to print an end-of-run
-breakdown so we can calibrate `docs/yunwu-pricing.md` against real
-consumption.
+breakdown.
 
 Prices are USD per 1K tokens, **already including the 1.5× yunwu group
-multiplier** — the same numbers shown in `docs/yunwu-pricing.md`. Models
-not listed here record token counts but show "unknown" for cost.
+multiplier**. Models not listed here record token counts but show
+"unknown" for cost.
 """
 
 from __future__ import annotations

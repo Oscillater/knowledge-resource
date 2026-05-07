@@ -42,6 +42,7 @@ class Sample(BaseModel):
     docs: list[Doc] = Field(default_factory=list)
     answer: str = ""
     gold_citations: list[Citation] = Field(default_factory=list)
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class AtomicFact(BaseModel):
@@ -50,8 +51,34 @@ class AtomicFact(BaseModel):
     source_sentence_idx: int | None = None
 
 
+class CitationSpan(BaseModel):
+    """Per official LongBench-Cite format (pred_one_shot.py postprocess)."""
+
+    st_sent: int
+    ed_sent: int
+    start_char: int
+    end_char: int
+    cite: str
+
+
+class Statement(BaseModel):
+    statement: str
+    citation: list[CitationSpan] = Field(default_factory=list)
+
+
 class Prediction(BaseModel):
-    sample_id: str
+    """Mirrors official LongBench-Cite pred record (pred_sft.py:40-48)."""
+
+    idx: int = 0
+    dataset: str = ""
+    query: str = ""
+    answer: str = ""
+    few_shot_scores: Any = Field(default_factory=list)
+    prediction: str = ""
+    statements: list[Statement] = Field(default_factory=list)
+    # Legacy / pipeline bookkeeping (not in official format):
+    sample_id: str = ""
+    # Legacy fields kept for fixture-based prf scorer in `src/eval/legacy_prf.py`:
     predicted_citations: list[Citation] = Field(default_factory=list)
     scores: dict[str, float] = Field(default_factory=dict)
 

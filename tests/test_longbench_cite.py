@@ -1,17 +1,23 @@
-"""Tests for LongBench-Cite raw → internal schema mapping.
-
-We synthesise a few raw record shapes that LongBench-Cite-style datasets
-tend to use (chunk_ids list / doc_id+chunk_index / doc_id+char span) and
-verify each maps to non-empty `Sample.gold_citations`. The real dataset
-download is network-gated and out of scope here.
-"""
+"""Tests for LongBench-Cite parser + permissive `to_internal_schema`."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from src.data.longbench_cite import (
-    parse_longcite_45k_record,
+    chunk_text,
+    load_longbench_cite,
+    parse_longbench_cite_record,
     to_internal_schema,
 )
+
+
+# ---------------------------------------------------------------------------
+# Permissive fixture loader (`to_internal_schema`)
+# ---------------------------------------------------------------------------
 
 
 def test_chunk_ids_list_mapping():
@@ -20,9 +26,7 @@ def test_chunk_ids_list_mapping():
             "id": "s0",
             "question": "Q?",
             "answer": "A.",
-            "docs": [
-                {"doc_id": "d0", "title": "T", "text": "alpha " * 250 + "beta " * 50},
-            ],
+            "docs": [{"doc_id": "d0", "title": "T", "text": "alpha " * 250 + "beta " * 50}],
             "citations": [{"chunk_ids": ["d0::c0"], "relation": "quotation"}],
         }
     ]
@@ -49,23 +53,6 @@ def test_doc_id_plus_chunk_index_mapping():
     assert s.gold_citations and s.gold_citations[0].chunk_ids == [s.docs[0].chunks[1].chunk_id]
 
 
-def test_doc_id_plus_char_span_mapping():
-    text = " ".join(f"w{i}" for i in range(450))
-    raw = [
-        {
-            "id": "s2",
-            "question": "Q",
-            "answer": "A",
-            "docs": [{"doc_id": "d2", "text": text}],
-            # span pointing roughly into the middle of the doc → 2nd chunk
-            "evidence": [{"doc_id": "d2", "span": [len(text) // 2, len(text) // 2 + 10]}],
-        }
-    ]
-    s = to_internal_schema(raw)[0]
-    assert s.gold_citations
-    assert s.gold_citations[0].chunk_ids  # at least one chunk matched
-
-
 def test_no_citations_yields_empty_list():
     raw = [{"id": "s3", "question": "Q", "answer": "A", "docs": [{"doc_id": "d3", "text": "hello"}]}]
     s = to_internal_schema(raw)[0]
@@ -87,63 +74,72 @@ def test_unknown_relation_falls_back_to_quotation():
 
 
 # ---------------------------------------------------------------------------
-# LongCite-45k SFT-format parser
+# LongBench-Cite parser
 # ---------------------------------------------------------------------------
 
-LONGCITE_PROMPT = (
-    "Please answer the user's question based on the following document...\n\n"
-    "[Document Start]\n"
-    "<C0>The sky is blue.<C1>Grass is green.<C2>Water is wet.<C3>Fire is hot.\n"
-    "[Document End]\n\n"
-    "What color is the sky and what is grass?"
-)
-LONGCITE_RESPONSE = (
-    "<statement>The sky is blue.<cite>[0-0]</cite></statement>"
-    "<statement>Grass is green.<cite>[1-1]</cite></statement>"
-)
+
+def test_parse_longbench_cite_record_en():
+    row = {
+        "query": "What color is the sky?",
+        "context": "the sky is blue " * 100,
+        "answer": "Blue.",
+        "dataset": "longbench-chat",
+        "language": "en",
+        "idx": 7,
+    }
+    s = parse_longbench_cite_record(row)
+    assert s.sample_id == "longbench-chat::7"
+    assert s.question == "What color is the sky?"
+    assert s.answer == "Blue."
+    assert s.gold_citations == []
+    assert len(s.docs) == 1
+    assert s.docs[0].chunks  # non-empty
+    # whitespace tokenizer at size=200 → 400 tokens splits into 2 chunks
+    assert len(s.docs[0].chunks) >= 2
 
 
-def test_longcite_45k_parses_chunks_and_citations():
-    sample = parse_longcite_45k_record(
-        {"prompt": LONGCITE_PROMPT, "response": LONGCITE_RESPONSE}, sample_id="lc-test"
-    )
-    assert sample.sample_id == "lc-test"
-    assert "What color is the sky" in sample.question
-    chunks = sample.docs[0].chunks
-    assert [c.chunk_id for c in chunks] == ["C0", "C1", "C2", "C3"]
-    assert chunks[0].text == "The sky is blue."
-    # answer should have <statement>/<cite> stripped
-    assert "<statement>" not in sample.answer
-    assert "<cite>" not in sample.answer
-    assert "The sky is blue." in sample.answer
-    # two citations, each pointing at one chunk
-    assert len(sample.gold_citations) == 2
-    assert sample.gold_citations[0].chunk_ids == ["C0"]
-    assert sample.gold_citations[1].chunk_ids == ["C1"]
+def test_parse_longbench_cite_record_zh_chunks_by_char():
+    # 1500 Chinese characters; should chunk into ceil(1500/200) = 8 chunks
+    text = "天空是蓝色的。" * 250  # 7 chars × 250 = 1750
+    row = {
+        "query": "天空什么颜色？",
+        "context": text,
+        "answer": "蓝色。",
+        "dataset": "dureader",
+        "language": "zh",
+        "idx": 3,
+    }
+    s = parse_longbench_cite_record(row)
+    assert s.sample_id == "dureader::3"
+    chunks = s.docs[0].chunks
+    assert len(chunks) >= 5
+    # each chunk should be ~200 chars (last may be shorter)
+    assert all(len(c.text) <= 200 for c in chunks)
+    assert chunks[0].text != "" and "天空" in chunks[0].text
 
 
-def test_longcite_45k_multi_chunk_range_expands():
-    response = "<statement>Multi-source claim.<cite>[0-2][3-3]</cite></statement>"
-    sample = parse_longcite_45k_record(
-        {"prompt": LONGCITE_PROMPT, "response": response}, sample_id="lc-multi"
-    )
-    assert sample.gold_citations[0].chunk_ids == ["C0", "C1", "C2", "C3"]
+def test_load_longbench_cite_filters_and_limits(tmp_path: Path):
+    rows = [
+        {"query": "Q1", "context": "ctx1", "answer": "A1", "dataset": "hotpotqa", "language": "en", "idx": 0},
+        {"query": "Q2", "context": "ctx2", "answer": "A2", "dataset": "dureader", "language": "zh", "idx": 1},
+        {"query": "Q3", "context": "ctx3", "answer": "A3", "dataset": "hotpotqa", "language": "en", "idx": 2},
+    ]
+    p = tmp_path / "lbc.json"
+    p.write_text(json.dumps(rows), encoding="utf-8")
+
+    all_s = load_longbench_cite(p)
+    assert len(all_s) == 3
+
+    only_hp = load_longbench_cite(p, datasets=["hotpotqa"])
+    assert len(only_hp) == 2
+    assert all(s.sample_id.startswith("hotpotqa::") for s in only_hp)
+
+    limited = load_longbench_cite(p, limit=2)
+    assert len(limited) == 2
 
 
-def test_longcite_45k_no_statement_yields_empty_citations():
-    sample = parse_longcite_45k_record(
-        {"prompt": LONGCITE_PROMPT, "response": "Just a plain answer with no markup."},
-        sample_id="lc-plain",
-    )
-    assert sample.gold_citations == []
-    assert sample.answer == "Just a plain answer with no markup."
-
-
-def test_longcite_45k_handles_missing_document_markers():
-    # No [Document Start]/[Document End] — but still has <Cn> markers.
-    prompt = "<C0>only sentence here.\nuser: question?"
-    sample = parse_longcite_45k_record(
-        {"prompt": prompt, "response": ""}, sample_id="lc-bare"
-    )
-    assert len(sample.docs[0].chunks) >= 1
-    assert sample.docs[0].chunks[0].chunk_id == "C0"
+def test_chunk_text_zh_branch_directly():
+    chunks = chunk_text("d0", "啊" * 450, size=200, language="zh")
+    assert len(chunks) == 3
+    assert len(chunks[0].text) == 200
+    assert len(chunks[2].text) == 50

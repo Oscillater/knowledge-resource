@@ -28,7 +28,7 @@ env/
 # Data & results
 data/*/raw/
 data/*/cache/
-# LongCite-45k 真数据（14GB，下到服务器，不入库）
+# LongBench-Cite 数据（44MB，下到服务器或本地，不入库）
 data/longbench_cite/*.jsonl
 data/longbench_cite/*.raw.jsonl
 # 改写测试集（mock 可重生成，llm 版含 API 输出）
