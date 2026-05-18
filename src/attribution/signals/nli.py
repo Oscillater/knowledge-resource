@@ -6,6 +6,9 @@ All return a scalar in [0, 1] interpreted as P(chunk entails atom).
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+
+from src.telemetry.token_tracker import get_tracker
 
 from .base import SignalScorer
 from .sim import _tokens
@@ -91,22 +94,35 @@ class LLMJudgeNLI(SignalScorer):
         base_url: str | None = None,
         model: str | None = None,
         env_key: str = "OPENAI_API_KEY",
+        max_workers: int = 16,
     ):
         self.base_url = base_url or os.environ.get("YUNWU_BASE_URL")
-        self.model = model or os.environ.get("JUDGE_MODEL") or "gpt-4o-mini"
+        # NLI is called inside the D&A pipeline (potentially 1000s of calls per
+        # eval batch); evaluator's JUDGE_MODEL may be a strict/expensive model
+        # like gpt-4o-2024-05-13. Keep the two decoupled via NLI_MODEL.
+        self.model = (
+            model
+            or os.environ.get("NLI_MODEL")
+            or os.environ.get("JUDGE_MODEL")
+            or "gpt-4o-mini"
+        )
         self.env_key = env_key
+        self.max_workers = max_workers
+        self._client = None
 
-    def score(self, atom: str, chunk: str) -> float:
+    def _get_client(self):
         from openai import OpenAI
 
-        from src.telemetry.token_tracker import get_tracker
+        if self._client is None:
+            api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get(self.env_key)
+            if not api_key:
+                raise RuntimeError(
+                    f"Neither YUNWU_API_KEY nor {self.env_key} is set; LLMJudgeNLI requires an API key."
+                )
+            self._client = OpenAI(api_key=api_key, base_url=self.base_url)
+        return self._client
 
-        api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get(self.env_key)
-        if not api_key:
-            raise RuntimeError(
-                f"Neither YUNWU_API_KEY nor {self.env_key} is set; LLMJudgeNLI requires an API key."
-            )
-        client = OpenAI(api_key=api_key, base_url=self.base_url)
+    def _score_one(self, client, atom: str, chunk: str) -> float:
         resp = client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": JUDGE_PROMPT.format(chunk=chunk, atom=atom)}],
@@ -120,3 +136,18 @@ class LLMJudgeNLI(SignalScorer):
         if "contradict" in verdict:
             return 0.0
         return 0.5
+
+    def score(self, atom: str, chunk: str) -> float:
+        return self._score_one(self._get_client(), atom, chunk)
+
+    def score_many(self, pairs: list[tuple[str, str]]) -> list[float]:
+        """Concurrent NLI for a batch. Preserves input order. Falls back to
+        serial when batch is trivial or workers are disabled."""
+        if not pairs:
+            return []
+        if len(pairs) == 1 or self.max_workers <= 1:
+            return [self.score(a, c) for a, c in pairs]
+        client = self._get_client()
+        with ThreadPoolExecutor(max_workers=self.max_workers) as ex:
+            futs = [ex.submit(self._score_one, client, a, c) for a, c in pairs]
+            return [f.result() for f in futs]

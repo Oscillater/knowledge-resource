@@ -33,6 +33,21 @@ cpu-models = [
     "sentence-transformers>=3.0",
     "transformers>=4.40",
 ]
+# GPU stack for server (Qwen2.5-7B-AWQ + LongCite-8B via vLLM).
+# Linux-only; install on server:  uv sync --extra gpu
+# CUDA 12.1 wheels (driver 12.9 is backwards-compatible). Mutually exclusive with cpu-models.
+gpu = [
+    "torch==2.5.1 ; sys_platform == 'linux'",
+    "vllm==0.6.6 ; sys_platform == 'linux'",
+    "autoawq>=0.2.5,<0.3 ; sys_platform == 'linux'",
+    "accelerate>=0.30",
+    # triton (vendored by torch) imports setuptools at runtime via
+    # triton/runtime/build.py — required even for non-JIT paths like AWQ.
+    "setuptools>=68 ; sys_platform == 'linux'",
+    # vllm 0.6.6 declares transformers>=4.45.2 but breaks against 5.x
+    # (Qwen2Tokenizer.all_special_tokens_extended removed in 5.0).
+    "transformers>=4.45.2,<5 ; sys_platform == 'linux'",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -40,6 +55,25 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
+
+# Pin torch to PyTorch's CPU wheel index (only consulted when `cpu-models` extra is requested).
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+# SJTU mirror of pytorch.org cu121 wheels (PEP 503 compatible; ~5 MB/s from CN servers,
+# vs ~100 KB/s from download.pytorch.org). Tsinghua pytorch-wheels was retired.
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://mirror.sjtu.edu.cn/pytorch-wheels/cu121"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu-models" },
+    { index = "pytorch-cu121", extra = "gpu" },
+]
 
 [tool.uv]
 # Default-install the dev extra so `uv sync` gives a usable workstation.
@@ -49,15 +83,13 @@ dev-dependencies = [
     "ruff",
     "mypy",
 ]
-
-# Pin torch to PyTorch's CPU wheel index (only consulted when `cpu-models` extra is requested).
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[tool.uv.sources]
-torch = { index = "pytorch-cpu" }
+# cpu-models (CPU torch) and gpu (CUDA torch + vllm) cannot resolve together.
+conflicts = [
+    [
+        { extra = "cpu-models" },
+        { extra = "gpu" },
+    ],
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

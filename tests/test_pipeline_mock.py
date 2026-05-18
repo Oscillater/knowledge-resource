@@ -41,11 +41,6 @@ def test_pipeline_mock_passes_meta_into_prediction():
     assert pred.few_shot_scores == [{"foo": 1}]
 
 
-def test_pipeline_local_gpu_raises():
-    with pytest.raises(NotImplementedError):
-        Pipeline(compute_backend="local_gpu")
-
-
 def test_pipeline_unknown_backend_raises():
     with pytest.raises(ValueError):
         Pipeline(compute_backend="foo")  # type: ignore[arg-type]

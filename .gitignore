@@ -33,14 +33,17 @@ data/longbench_cite/*.jsonl
 data/longbench_cite/*.raw.jsonl
 # 改写测试集（mock 可重生成，llm 版含 API 输出）
 data/paraphrase_testset/*.jsonl
-results/*.json
-results/*.jsonl
-results/*.usage.txt
-results/*.errors.jsonl
+data/paraphrase_v2/
+# 第三方论文（arxiv latex 源码，可重下，不入库）
+data/papers/
+# 所有 results 都不入库（含子目录、.gitkeep）
+results/
 *.csv.gz
 
 # Secrets
 .env
+.env.*
+!.env.example
 .env.local
 .env.*.local
 *.key

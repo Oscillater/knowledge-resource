@@ -28,8 +28,9 @@ RAG 场景下针对"改写 / 压缩 / 推理"鲁棒的细粒度知识溯源研�
   - 换 mini judge ΔF1 = 0.005 → judge 不是 +6.5 来源；最可能是 `gpt-4o-2024-05-13` alias 静默更新或数据版本差异（不可控，已记录）
 - ✅ **论文 LQAC strategy 全梳理**：[`docs/longcite-strategies.md`](./docs/longcite-strategies.md)（含附录 A: R/P/F1 三段式计算公式）
 - ❌ **不跑全量 1000 条**（决定于 2026-05-07）：50 条已严格压过论文行；预算（已用 17 / 200 令牌）和方法迭代空间更值得留给 D&A
-- ⏳ **Phase L3：D&A 上线**（本地，详 [`TODO.md`](./TODO.md) Phase L3）—— 把已就位但未串联的 decomposer + sim + nli + jsd + fusion 接进 `pipeline.run()`，输出对齐 `Statement / CitationSpan`，50 条 longbench-chat 跟 LAC-S 53.2 / post-LC-S 论文 57.3 直接对比
-- ⏳ Phase S2/S3：JSD 真实现（必须服务器）+ 完整消融 + 改写鲁棒性
+- ✅ **Phase L3 D&A 上线 + threshold sweep**（2026-05-08）：mode="dna" 接线、修了 selected 排序 bug、`scripts/refuse_from_debug.py` offline 重融合工具。**3 条 longbench-chat smoke：D&A F1=0.515 vs LAC-S 0.532（持平）**，结构性赢不了 LAC-S（论文该对标的是 post-LC-S 57.3，已同档）。决定不跑 50 条
+- ⏳ **Phase L4：LLMParaphraser 真改写测试集 + D&A 鲁棒性对决**（当前主战场）—— D&A 卖点唯一本地可验路径，`claude-3-5-sonnet-20240620` 反闭环、~¥40 预算
+- ⏳ Phase S2/S3：JSD 真实现（必须服务器）+ 完整消融
 
 `uv run pytest` 现全绿（base + 18 个测试文件）。
 

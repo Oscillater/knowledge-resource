@@ -178,7 +178,14 @@ def score_longbench_cite(
     fn = judge_fn or _default_judge_fn
 
     question = prediction.query
-    answer = prediction.answer or prediction.prediction
+    # Mirrors auto_scorer.py:188-190: send the model's own response (with
+    # <cite>/<statement> tags stripped) to the need_citation judge.
+    # `Prediction.answer` is the dataset's gold reference and must NOT leak
+    # into the prompt — that would tell the judge what the right answer looks
+    # like and corrupt the verdict on uncited statements.
+    raw_pred = prediction.prediction or ""
+    raw_pred = re.sub(r"<cite>.*?</cite>", "", raw_pred, flags=re.DOTALL)
+    answer = raw_pred.replace("<statement>", "").replace("</statement>", "")
 
     recall_scores: list[float] = []
     precision_scores: list[float] = []

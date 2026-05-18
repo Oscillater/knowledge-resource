@@ -60,3 +60,31 @@ class BGESim(SignalScorer):
         ea = m.encode(list(atoms), normalize_embeddings=True)
         ec = m.encode(list(chunks), normalize_embeddings=True)
         return (ea @ ec.T).astype(np.float32)
+
+
+class BM25Sim(SignalScorer):
+    """BM25 over candidate chunks. score(atom, chunk) is meaningless out of
+    context — BM25 needs the full candidate corpus to compute IDF — so use
+    `score_batch(queries, candidates)` which indexes the candidates first."""
+
+    def score(self, atom: str, chunk: str) -> float:
+        # Degenerate single-chunk case: corpus = [chunk]; score == query×chunk
+        return float(self.score_batch([atom], [chunk])[0, 0])
+
+    def score_batch(self, atoms: Sequence[str], chunks: Sequence[str]) -> np.ndarray:
+        from rank_bm25 import BM25Okapi
+
+        from src.retrieval.bm25 import _tokenize as _bm25_tok
+
+        corpus = [_bm25_tok(c) for c in chunks]
+        if not corpus:
+            return np.zeros((len(atoms), 0), dtype=np.float32)
+        bm25 = BM25Okapi(corpus)
+        out = np.zeros((len(atoms), len(chunks)), dtype=np.float32)
+        for i, a in enumerate(atoms):
+            scores = bm25.get_scores(_bm25_tok(a))
+            out[i] = scores.astype(np.float32)
+        # Normalise rows to [0, 1] for fusion compatibility (BM25 is unbounded)
+        row_max = out.max(axis=1, keepdims=True)
+        row_max[row_max == 0] = 1.0  # avoid divide-by-zero
+        return out / row_max

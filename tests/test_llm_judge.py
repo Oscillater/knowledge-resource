@@ -96,6 +96,33 @@ def test_uncited_statement_uses_need_citation_inverse():
     assert calls[0][0] == "need_citation"
 
 
+def test_need_citation_uses_cleaned_prediction_as_response():
+    """Regression: judge's <response> must be the cleaned model prediction,
+    not the dataset gold (Prediction.answer). Mirrors auto_scorer.py:188-190."""
+    pred = Prediction(
+        idx=0,
+        dataset="hotpotqa",
+        query="Q?",
+        answer="GOLD ANSWER TEXT",
+        prediction="<statement>foo<cite>[1-2]</cite></statement> bar",
+        statements=[Statement(statement="transition", citation=[])],
+        sample_id="hotpotqa::0",
+    )
+    captured: list[str] = []
+
+    def fake(prompt, model, max_tokens):
+        captured.append(prompt)
+        return "[[No]]"
+
+    score_longbench_cite(pred, judge_fn=fake)
+    assert captured, "judge_fn was never called"
+    p = captured[0]
+    assert "GOLD ANSWER TEXT" not in p
+    assert "<statement>" not in p
+    assert "<cite>" not in p
+    assert "foo" in p and "bar" in p
+
+
 def test_aggregate_excludes_multifieldqa_lang_splits():
     per_sample = [
         {"dataset": "hotpotqa", "citation_recall": 1.0, "citation_precision": 1.0, "citation_f1": 1.0},
