@@ -211,6 +211,7 @@ def parse_longbench_cite_record(
             "dataset": dataset,
             "language": language,
             "few_shot_scores": row.get("few_shot_scores", []) or [],
+            "difficulty": "lbc",
         },
     )
 

@@ -4,7 +4,11 @@
       "WebFetch(domain:arxiv.org)",
       "Bash(ls \"d:\\\\\\\\Project\\\\\\\\knowledge-resource\")",
       "Bash(ssh -p 10023 chengyichun_intern@60.28.106.46 'tmux capture-pane -t kr:0 -p | tail -15')",
-      "Read(//d/Project/LongCite/**)"
+      "Read(//d/Project/LongCite/**)",
+      "WebFetch(domain:github.com)",
+      "Bash(curl -sL --max-time 20 -o /tmp/trove_readme.md https://raw.githubusercontent.com/ZNLP/TROVE/main/README.md)",
+      "Read(//tmp/**)",
+      "Bash(curl -sL --max-time 20 -o /tmp/trove_metrics.py https://raw.githubusercontent.com/ZNLP/TROVE/main/metrics.py)"
     ]
   }
 }

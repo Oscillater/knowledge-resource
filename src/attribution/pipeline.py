@@ -59,6 +59,15 @@ _DNA_TOPK_PER_ATOM = 10
 # Max citations per statement, mirrors postprocess.get_citations.
 _DNA_MAX_CITES_PER_STATEMENT = 3
 
+# Dominant-signal → relation mapping. The signal that contributes most to a
+# selected (atom, cand) pair labels the resulting cite. Lets D&A produce
+# TROVE-style relation predictions for free, with no extra LLM judge call.
+_SIG_TO_RELATION: dict[str, str] = {
+    "sim": "quotation",
+    "nli": "compression",
+    "jsd": "inference",
+}
+
 
 @dataclass
 class Pipeline:
@@ -82,6 +91,10 @@ class Pipeline:
     fusion: DynamicFusion = field(init=False)
 
     def __post_init__(self) -> None:
+        # Side channel for relation labels produced by `_refine_with_dna` /
+        # `_refine_sim_only`; consumed by `run()` when materializing
+        # `predicted_citations`. Reset at the top of each `run()` call.
+        self._last_relations: dict[tuple[int, int], str] = {}
         b = self.compute_backend
         if b == "mock":
             self.retriever = MockRetriever()
@@ -129,6 +142,11 @@ class Pipeline:
         self.fusion = DynamicFusion(weights=weights)
 
     def run(self, sample: Sample, prebuilt: Prediction | None = None) -> Prediction:
+        # Per-run side channel: (st_idx, sent_c_idx) -> relation literal. Filled
+        # by `_refine_with_dna` / `_refine_sim_only`; consumed below when
+        # materializing `predicted_citations`. Reset per call.
+        self._last_relations: dict[tuple[int, int], str] = {}
+
         # 1. Build context + chunks.
         if self.compute_backend in ("api", "local_gpu") and sample.docs:
             # Official LongBench-Cite one-shot path: feed the full document.
@@ -148,6 +166,31 @@ class Pipeline:
             context = "".join(c.text for c in chunks)
 
         sents_raw = text_split_by_punctuation(context, return_dict=True)
+
+        # TROVE samples ship sentence-level chunks already, each carrying a
+        # stable `trove::<doc>-<sent>` chunk_id. Bypass punctuation splitting
+        # (chunks are pre-split; concatenating loses chunk boundaries) and use
+        # the input chunks directly. Also build a c_idx → chunk_id map so
+        # `predicted_citations` round-trips to the gold key format. Other
+        # datasets fall back to synthetic `sent::N`.
+        chunk_id_by_cidx: dict[int, str] = {}
+        if str(sample.meta.get("dataset", "")) == "trove" and sample.docs:
+            flat_chunks = [ch for d in sample.docs for ch in d.chunks]
+            if flat_chunks:
+                sents_raw = []
+                cursor = 0
+                for c_idx, ch in enumerate(flat_chunks):
+                    text = ch.text
+                    sents_raw.append(
+                        {
+                            "c_idx": c_idx,
+                            "content": text,
+                            "start_idx": cursor,
+                            "end_idx": cursor + len(text),
+                        }
+                    )
+                    cursor += len(text)
+                    chunk_id_by_cidx[c_idx] = ch.chunk_id
 
         if prebuilt is not None:
             # Reuse a previous run's generator output + parsed statements (e.g.
@@ -184,14 +227,23 @@ class Pipeline:
             statements = self._refine_sim_only(statements, sents_raw)
 
         meta = sample.meta or {}
-        # Materialize a chunk_id-form `predicted_citations` (used by the prf
-        # scorer on paraphrase test sets where `gold_citations.chunk_ids` is
-        # `sent::N` for sentence-level chunks).
+        # Materialize per-(statement, sent) Citation records, attaching the
+        # dominant-signal-derived relation when D&A produced one. One Citation
+        # per cite (instead of collapsing into a single multi-chunk Citation)
+        # so the TROVE-style scorer can match relation labels per chunk.
+        def _chunk_id_for(c_idx: int) -> str:
+            return chunk_id_by_cidx.get(c_idx, f"sent::{c_idx}")
+
         pred_cites: list[Citation] = []
-        for st in statements:
-            chunk_ids = [f"sent::{c.st_sent}" for c in st.citation]
-            if chunk_ids:
-                pred_cites.append(Citation(chunk_ids=chunk_ids))
+        for st_idx, st in enumerate(statements):
+            for c in st.citation:
+                rel = self._last_relations.get((st_idx, int(c.st_sent)), "quotation")
+                pred_cites.append(
+                    Citation(
+                        chunk_ids=[_chunk_id_for(int(c.st_sent))],
+                        relation=rel,
+                    )
+                )
         return Prediction(
             sample_id=sample.sample_id,
             idx=int(meta.get("idx", 0)),
@@ -287,7 +339,8 @@ class Pipeline:
 
             # (3) Fuse and select. JSD stays serial (mock is hash-O(1); real JSD
             # is Phase S2 and will batch via vLLM.)
-            selected: dict[int, float] = {}
+            # selected: c_idx -> (best_fusion_score, dominant_signal)
+            selected: dict[int, tuple[float, str]] = {}
             atom_logs: list[dict] = (
                 [{"atom": atom_texts[i], "candidates": []} for i in range(len(atoms))]
                 if self.debug_log is not None
@@ -301,8 +354,10 @@ class Pipeline:
                 }
                 score, route = self.fusion.fuse(sigs)
                 passed = score >= self.decision_threshold
-                if passed and score > selected.get(j, -1.0):
-                    selected[j] = float(score)
+                if passed and score > selected.get(j, (-1.0, ""))[0]:
+                    # Dominant signal by raw value labels the cite's relation.
+                    dom = max(sigs, key=lambda k: sigs[k])
+                    selected[j] = (float(score), dom)
                 if self.debug_log is not None:
                     atom_logs[i]["candidates"].append(
                         {
@@ -318,7 +373,7 @@ class Pipeline:
 
             # Sort by fusion score descending; c_idx ascending for tie stability
             ordered = sorted(
-                selected.keys(), key=lambda j: (-selected[j], j)
+                selected.keys(), key=lambda j: (-selected[j][0], j)
             )[:_DNA_MAX_CITES_PER_STATEMENT]
             new_cites = [
                 CitationSpan(
@@ -331,6 +386,13 @@ class Pipeline:
                 for j in ordered
             ]
             out.append(Statement(statement=st.statement, citation=new_cites))
+            # Record relation for each (st_idx, c_idx) we just selected; consumed
+            # by `run()` when materializing `predicted_citations`.
+            for j in ordered:
+                _, dom_sig = selected[j]
+                self._last_relations[(st_idx, int(sents[j]["c_idx"]))] = (
+                    _SIG_TO_RELATION.get(dom_sig, "quotation")
+                )
 
             if self.debug_log is not None:
                 self.debug_log.append(
@@ -340,7 +402,12 @@ class Pipeline:
                         "atoms": atom_texts,
                         "topk_per_atom": atom_logs,
                         "selected": [
-                            {"c_idx": j, "score": selected[j], "cite": cand_texts[j]}
+                            {
+                                "c_idx": j,
+                                "score": selected[j][0],
+                                "dominant_signal": selected[j][1],
+                                "cite": cand_texts[j],
+                            }
                             for j in ordered
                         ],
                     }
@@ -389,6 +456,10 @@ class Pipeline:
                 for j in ordered
             ]
             out.append(Statement(statement=st.statement, citation=new_cites))
+            # Sim-only modes have no signal mixture: every selected cite is a
+            # surface-overlap hit, so it maps to "quotation".
+            for j in ordered:
+                self._last_relations[(i, int(sents[j]["c_idx"]))] = "quotation"
 
             if self.debug_log is not None:
                 self.debug_log.append(
