@@ -58,9 +58,15 @@ class MockDecomposer(Decomposer):
 # LLM-backed implementation
 # ---------------------------------------------------------------------------
 
-DECOMPOSE_PROMPT = """你是一个事实分解专家。请把下面的回答拆解为不可再分的原子事实，每行一条，去除主观评价与连接词。只输出原子事实，不要编号。
+DECOMPOSE_PROMPT = """You are an atomic-fact decomposer. Split the answer below
+into indivisible atomic facts, one per line. Strip subjective evaluations and
+connective words. Output only the atomic facts, no numbering, no bullets.
 
-回答：
+CRITICAL LANGUAGE RULE: The atomic facts MUST be in the SAME LANGUAGE as the
+answer. If the answer is English, every atom must be English. If the answer is
+Chinese, every atom must be Chinese. Do NOT translate.
+
+Answer:
 {answer}
 """
 

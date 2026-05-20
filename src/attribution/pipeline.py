@@ -56,8 +56,10 @@ _DNA_NO_JSD_WEIGHTS = FusionWeights(
 
 # BGE pre-filter cap per atom before invoking the (expensive) NLI signal.
 _DNA_TOPK_PER_ATOM = 10
-# Max citations per statement, mirrors postprocess.get_citations.
-_DNA_MAX_CITES_PER_STATEMENT = 3
+# Default max citations per statement; can be overridden via Pipeline field.
+# Was 3 historically; lowered to 2 because "intro / transition" statements were
+# being padded with garbage cites (badcase F5: forced top-3 dilution).
+_DNA_MAX_CITES_PER_STATEMENT_DEFAULT = 2
 
 # Dominant-signal → relation mapping. The signal that contributes most to a
 # selected (atom, cand) pair labels the resulting cite. Lets D&A produce
@@ -77,7 +79,11 @@ class Pipeline:
     # generator to load. Ignored for mock/api.
     generator_name: GeneratorName = "longcite"
     top_k: int = 5
-    decision_threshold: float = 0.3
+    decision_threshold: float = 0.5
+    # Max cites D&A may emit per statement. Defaults to 2 (raised from old 3)
+    # because the previous default was over-citing intro statements with garbage.
+    # Set higher if your dataset has many multi-fact dense statements.
+    max_cites_per_statement: int = _DNA_MAX_CITES_PER_STATEMENT_DEFAULT
     # Optional sink for per-statement D&A trace records (atoms, top-K candidates,
     # signal scores, fusion verdict). Pass an empty list and inspect after run().
     debug_log: list | None = None
@@ -374,7 +380,7 @@ class Pipeline:
             # Sort by fusion score descending; c_idx ascending for tie stability
             ordered = sorted(
                 selected.keys(), key=lambda j: (-selected[j][0], j)
-            )[:_DNA_MAX_CITES_PER_STATEMENT]
+            )[: self.max_cites_per_statement]
             new_cites = [
                 CitationSpan(
                     st_sent=int(sents[j]["c_idx"]),
@@ -441,7 +447,7 @@ class Pipeline:
         out: list[Statement] = []
         for i, st in enumerate(statements):
             row = sim_mat[i]
-            k = min(_DNA_MAX_CITES_PER_STATEMENT, n_sent)
+            k = min(self.max_cites_per_statement, n_sent)
             # argpartition for O(n); then sort the K candidates by descending score
             top_idx = np.argpartition(-row, k - 1)[:k] if k < n_sent else np.arange(n_sent)
             ordered = sorted(top_idx.tolist(), key=lambda j: (-float(row[j]), int(j)))

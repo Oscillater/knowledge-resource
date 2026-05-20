@@ -37,6 +37,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from src.attribution.signals.jsd_vllm import VLLMJSD
+from src.data.sentence_lookup import sentence_lookup
 
 
 def _load_jsonl(path: Path) -> list[dict]:
@@ -67,15 +68,18 @@ def main() -> int:
         if sid is None or sid not in samples_by_id:
             continue
         sample = samples_by_id[sid]
-        question = sample["question"]
-        chunks = {c["chunk_id"]: c["text"] for c in sample["docs"][0]["chunks"]}
+        question = sample.get("question", "")
+        # Build c_idx -> text via the same dispatch the pipeline uses
+        # (TROVE: flat per-doc sentence chunks; legacy: punctuation split).
+        sents = sentence_lookup(sample)
+        text_by_cidx = {row["c_idx"]: row["content"] for row in sents}
         topk = d.get("topk_per_atom", []) or []
         for atom_idx, atom_log in enumerate(topk):
             atom_text = atom_log.get("atom") or ""
             cands = atom_log.get("candidates", [])
             # Build the candidate-text list in stable order (by c_idx ascending).
             cand_idx_list = sorted([c["c_idx"] for c in cands if c.get("c_idx") is not None])
-            cand_texts = [chunks.get(f"sent::{ci}", "") for ci in cand_idx_list]
+            cand_texts = [text_by_cidx.get(ci, "") for ci in cand_idx_list]
             for c_idx in cand_idx_list:
                 target_local_idx = cand_idx_list.index(c_idx)
                 work.append({

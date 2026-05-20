@@ -40,7 +40,10 @@ def main() -> int:
         "bge = sim-only top-K via BGE embeddings",
     )
     p.add_argument("--top-k", type=int, default=5)
-    p.add_argument("--decision-threshold", type=float, default=0.3)
+    p.add_argument("--decision-threshold", type=float, default=0.5,
+                   help="Min fusion score for a cite to pass (default 0.5; was 0.3 before forced-top-3 fix)")
+    p.add_argument("--max-cites-per-statement", type=int, default=2,
+                   help="Max cites D&A emits per statement (default 2; was 3 before)")
     p.add_argument(
         "--generator-name",
         choices=("qwen_vllm", "longcite"),
@@ -110,6 +113,7 @@ def main() -> int:
         generator_name=args.generator_name,
         top_k=args.top_k,
         decision_threshold=args.decision_threshold,
+        max_cites_per_statement=args.max_cites_per_statement,
         debug_log=debug_log,
     )
 

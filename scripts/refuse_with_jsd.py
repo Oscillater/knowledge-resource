@@ -25,10 +25,23 @@ from pathlib import Path
 
 from src.attribution.fusion import DynamicFusion, FusionWeights, FusionThresholds
 from src.data.schema import Citation, CitationSpan, Prediction, Sample, Statement, dump_jsonl, load_jsonl
+from src.data.sentence_lookup import sentence_lookup
 from src.utils.text_split import text_split_by_punctuation
 
 
-_MAX_CITES_PER_STATEMENT = 3
+_MAX_CITES_PER_STATEMENT = 2  # was 3; matches Pipeline default after badcase F5 fix
+
+# Dominant-signal → relation mapping. Set via --sig-to-relation:
+#   "paraphrase" (default): sim→quotation, nli→compression, jsd→inference
+#       (matches paraphrase v2 narrative; ARC-JSD detects implicit reasoning)
+#   "trove":              sim→inference, nli→compression, jsd→quotation
+#       (TROVE empirical: gold Quotation has the strongest ARC-JSD response
+#        because direct copies are most context-dependent. See
+#        scripts/analyze_trove_badcase.py for the +1.4 vs +0.3 margin gap.)
+_SIG_TO_RELATION_PRESETS: dict[str, dict[str, str]] = {
+    "paraphrase": {"sim": "quotation", "nli": "compression", "jsd": "inference"},
+    "trove": {"sim": "inference", "nli": "compression", "jsd": "quotation"},
+}
 
 
 def _load_debug(path: Path) -> list[dict]:
@@ -62,6 +75,14 @@ def main() -> int:
                    help="(dynamic) sim,nli,jsd weights when both sim and nli low")
     p.add_argument("--threshold", type=float, default=0.0,
                    help="Minimum fused score to include a cite. 0 = always take top-K.")
+    p.add_argument("--min-sim", type=float, default=0.0,
+                   help="Require sim >= this for a (atom, cand) pair to be eligible "
+                        "(filters NLI false positives on noisy short cands).")
+    p.add_argument("--sig-to-relation", choices=tuple(_SIG_TO_RELATION_PRESETS), default="paraphrase",
+                   help="Which dominant-signal → relation preset to apply when "
+                        "labeling predicted citations.")
+    p.add_argument("--max-cites", type=int, default=_MAX_CITES_PER_STATEMENT,
+                   help="Max cites per statement (default 2; matches Pipeline after F5 fix)")
     args = p.parse_args()
 
     if args.fusion == "dynamic":
@@ -101,27 +122,29 @@ def main() -> int:
     preds: list[Prediction] = []
     for sample in samples:  # type: ignore
         sid = sample.sample_id
+        dataset = str((sample.meta or {}).get("dataset", "paraphrase_v2"))
         stmt_entries = sorted(by_sample.get(sid, []), key=lambda d: d["stmt_idx"])
         if not stmt_entries:
             preds.append(Prediction(
-                sample_id=sid, idx=0, dataset="paraphrase_v2",
+                sample_id=sid, idx=0, dataset=dataset,
                 query=sample.question, answer=sample.answer,
                 prediction=sample.answer, statements=[], predicted_citations=[],
             ))
             continue
 
-        # Re-split docs.text the same way pipeline.run() does, so that c_idx
-        # sentence indices map back to char spans.
-        full_doc = sample.docs[0].text
-        sents = text_split_by_punctuation(full_doc, return_dict=True)
+        # Per-sentence lookup that mirrors what `Pipeline.run()` builds: TROVE
+        # uses each input chunk as one sentence (chunk_id `trove::<doc>-<sent>`);
+        # other datasets fall through to punctuation split + `sent::N` ids.
+        sents_lookup = sentence_lookup(sample)
+        by_cidx = {row["c_idx"]: row for row in sents_lookup}
 
         statements: list[Statement] = []
         pred_cites: list[Citation] = []
         for d in stmt_entries:
             stmt_text = d["stmt_text"]
-            # Per-c_idx max fused score across atoms (any atom supporting that
-            # candidate counts; mirrors `_refine_with_dna` selection rule).
-            best_per_cidx: dict[int, float] = {}
+            # Per-c_idx max fused score across atoms + dominant signal for
+            # relation labeling (sim→quotation, nli→compression, jsd→inference).
+            best_per_cidx: dict[int, tuple[float, str]] = {}
             for atom_idx, atom_log in enumerate(d.get("topk_per_atom", []) or []):
                 for cand in atom_log.get("candidates", []):
                     c_idx = cand["c_idx"]
@@ -134,29 +157,47 @@ def main() -> int:
                     else:
                         jsd = 0.0
                         n_jsd_missing += 1
-                    fused = fusion.fuse({"sim": sim, "nli": nli, "jsd": jsd})[0] if fusion is not None else (w_sim * sim + w_nli * nli + w_jsd * jsd)
-                    if fused >= args.threshold and fused > best_per_cidx.get(c_idx, -1.0):
-                        best_per_cidx[c_idx] = fused
+                    sigs = {"sim": sim, "nli": nli, "jsd": jsd}
+                    if sim < args.min_sim:
+                        # Sim gate: cand fails the surface-overlap floor; skip
+                        # regardless of fusion score. Cuts NLI judge false
+                        # positives on noisy short candidates.
+                        continue
+                    fused = fusion.fuse(sigs)[0] if fusion is not None else (w_sim * sim + w_nli * nli + w_jsd * jsd)
+                    if fused >= args.threshold and fused > best_per_cidx.get(c_idx, (-1.0, ""))[0]:
+                        dom = max(sigs, key=lambda k: sigs[k])
+                        best_per_cidx[c_idx] = (float(fused), dom)
 
-            ordered = sorted(best_per_cidx.keys(), key=lambda c: (-best_per_cidx[c], c))[:_MAX_CITES_PER_STATEMENT]
+            ordered = sorted(
+                best_per_cidx.keys(), key=lambda c: (-best_per_cidx[c][0], c)
+            )[:args.max_cites]
             new_cites = []
             for c_idx in ordered:
-                if c_idx < len(sents):
-                    s_meta = sents[c_idx]
-                    end = sents[c_idx + 1]["start_idx"] if c_idx + 1 < len(sents) else len(full_doc)
-                    new_cites.append(CitationSpan(
-                        st_sent=int(s_meta["c_idx"]),
-                        ed_sent=int(s_meta["c_idx"]),
-                        start_char=int(s_meta["start_idx"]),
-                        end_char=int(end),
-                        cite=full_doc[s_meta["start_idx"]:end],
-                    ))
+                row = by_cidx.get(c_idx)
+                if row is None:
+                    continue
+                new_cites.append(CitationSpan(
+                    st_sent=int(row["c_idx"]),
+                    ed_sent=int(row["c_idx"]),
+                    start_char=int(row["start_idx"]),
+                    end_char=int(row["end_idx"]),
+                    cite=str(row["content"]),
+                ))
             statements.append(Statement(statement=stmt_text, citation=new_cites))
-            if ordered:
-                pred_cites.append(Citation(chunk_ids=[f"sent::{c}" for c in ordered]))
+            # Per-cite Citation with dominant-signal-derived relation, so the
+            # TROVE-style Relation scorer can match labels per chunk.
+            for c_idx in ordered:
+                row = by_cidx.get(c_idx)
+                if row is None:
+                    continue
+                _, dom_sig = best_per_cidx[c_idx]
+                pred_cites.append(Citation(
+                    chunk_ids=[row["chunk_id"]],
+                    relation=_SIG_TO_RELATION_PRESETS[args.sig_to_relation].get(dom_sig, "quotation"),
+                ))
 
         preds.append(Prediction(
-            sample_id=sid, idx=0, dataset="paraphrase_v2",
+            sample_id=sid, idx=0, dataset=dataset,
             query=sample.question, answer=sample.answer,
             prediction=sample.answer, statements=statements, predicted_citations=pred_cites,
         ))

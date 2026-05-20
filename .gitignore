@@ -36,6 +36,10 @@ data/paraphrase_testset/*.jsonl
 data/paraphrase_v2/
 # 第三方论文（arxiv latex 源码，可重下，不入库）
 data/papers/
+# 第三方 benchmark 数据（TROVE / WiCE 等，从 github/Drive 下载，可重下）
+data/trove/
+data/wice/
+data/*.zip
 # 所有 results 都不入库（含子目录、.gitkeep）
 results/
 *.csv.gz
