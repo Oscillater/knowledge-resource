@@ -86,6 +86,52 @@ JUDGE_PROMPT = (
 )
 
 
+def _continuous_entail_from_logprobs(resp) -> float | None:
+    """Extract P(entail) from the first generated token's top_logprobs.
+
+    Returns ``softmax([logP(entail), logP(neutral), logP(contradict)])[0]``,
+    matching tokens by case-insensitive prefix. Falls back to ``None`` if the
+    response doesn't carry logprobs or if none of the three verdict tokens
+    appear in the top_logprobs slate.
+    """
+    import math
+
+    try:
+        first = resp.choices[0].logprobs.content[0]
+    except (AttributeError, IndexError, TypeError):
+        return None
+    if not getattr(first, "top_logprobs", None):
+        return None
+
+    # Match prefix (gpt-4o-mini may emit "entail" / "neutral" / "contradict",
+    # or with leading space, possibly truncated to "ent" / "neu" / "con").
+    cls_logps: dict[str, float] = {}
+    for tok in first.top_logprobs:
+        # Each tok is a TopLogprob with .token (str) and .logprob (float)
+        t = (tok.token or "").strip().lower()
+        if not t:
+            continue
+        for cls in ("entail", "neutral", "contradict"):
+            if cls.startswith(t) or t.startswith(cls[:3]):
+                # Keep the highest logprob if a class appears multiple times.
+                cls_logps[cls] = max(cls_logps.get(cls, -1e30), float(tok.logprob))
+                break
+
+    if "entail" not in cls_logps:
+        # If "entail" isn't in the top slate at all, P(entail) is very small
+        # but we can't compute precise softmax. Return None → fallback to
+        # verdict mapping (which would give 0.5 for neutral, 0.0 for contradict).
+        return None
+
+    # If neutral/contradict missing, assume very low (-30) so they barely
+    # contribute to the denominator.
+    logps = [cls_logps.get(cls, -30.0) for cls in ("entail", "neutral", "contradict")]
+    m = max(logps)
+    exps = [math.exp(lp - m) for lp in logps]
+    z = sum(exps)
+    return float(exps[0] / z)
+
+
 class LLMJudgeNLI(SignalScorer):
     """GPT-4o-mini as NLI judge. Maps verdict → {entail:1.0, neutral:0.5, contradict:0.0}."""
 
@@ -95,6 +141,8 @@ class LLMJudgeNLI(SignalScorer):
         model: str | None = None,
         env_key: str = "OPENAI_API_KEY",
         max_workers: int = 16,
+        use_logprobs: bool = True,
+        logprob_floor: float = 0.5,
     ):
         self.base_url = base_url or os.environ.get("YUNWU_BASE_URL")
         # NLI is called inside the D&A pipeline (potentially 1000s of calls per
@@ -108,6 +156,19 @@ class LLMJudgeNLI(SignalScorer):
         )
         self.env_key = env_key
         self.max_workers = max_workers
+        # When True, ask API for top_logprobs and compute continuous P(entail)
+        # via softmax over the first generated token's entail/neutral/contradict
+        # probabilities. Defeats the 78% saturation at 0.5 on 3-bucket verdict
+        # mapping (see TROVE/WiCE/paraphrase v2 trajectory analysis). Falls back
+        # to verdict-string mapping when logprobs unavailable.
+        self.use_logprobs = use_logprobs
+        # Floor on continuous P(entail). When the LLM is "confidently neutral"
+        # P(entail) can drop to 0.018, which is informative locally but breaks
+        # fusion calibration — TROVE gold cands are over-represented in the
+        # confident-neutral bucket (anti-calibration). Flooring at 0.5 preserves
+        # the strong-entail upside (P>0.5 still flows through) while preventing
+        # downward demotion of ambiguous-but-real-entail pairs.
+        self.logprob_floor = logprob_floor
         self._client = None
 
     def _get_client(self):
@@ -123,13 +184,27 @@ class LLMJudgeNLI(SignalScorer):
         return self._client
 
     def _score_one(self, client, atom: str, chunk: str) -> float:
-        resp = client.chat.completions.create(
+        kwargs = dict(
             model=self.model,
             messages=[{"role": "user", "content": JUDGE_PROMPT.format(chunk=chunk, atom=atom)}],
             temperature=0.0,
             max_tokens=4,
         )
+        if self.use_logprobs:
+            kwargs["logprobs"] = True
+            kwargs["top_logprobs"] = 5
+        resp = client.chat.completions.create(**kwargs)
         get_tracker().record_response(self.model, resp)
+
+        if self.use_logprobs:
+            cont = _continuous_entail_from_logprobs(resp)
+            if cont is not None:
+                # Apply asymmetric floor: model's "confident neutral / contradict"
+                # is anti-calibrated on attribution datasets (gold over-represented
+                # in low-P(entail) bucket). Floor at 0.5 keeps the upside.
+                return max(self.logprob_floor, cont)
+            # Fallback to verdict mapping if logprobs missing/unparseable
+
         verdict = (resp.choices[0].message.content or "").strip().lower()
         if "entail" in verdict:
             return 1.0

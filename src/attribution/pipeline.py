@@ -42,7 +42,7 @@ from src.retrieval.mock_retriever import MockRetriever
 from src.utils.text_split import text_split_by_punctuation
 
 Backend = Literal["mock", "api", "local_gpu"]
-Mode = Literal["lac_s", "dna", "post_lcs", "bm25", "bge"]
+Mode = Literal["lac_s", "dna", "post_lcs", "bm25", "bge", "block_dna", "block_listwise"]
 GeneratorName = Literal["qwen_vllm", "longcite"]
 
 # D&A short-term fusion weights: zero JSD until Phase S2 ships real JSD via
@@ -55,7 +55,7 @@ _DNA_NO_JSD_WEIGHTS = FusionWeights(
 )
 
 # BGE pre-filter cap per atom before invoking the (expensive) NLI signal.
-_DNA_TOPK_PER_ATOM = 10
+_DNA_TOPK_PER_ATOM_DEFAULT = 10
 # Default max citations per statement; can be overridden via Pipeline field.
 # Was 3 historically; lowered to 2 because "intro / transition" statements were
 # being padded with garbage cites (badcase F5: forced top-3 dilution).
@@ -84,6 +84,15 @@ class Pipeline:
     # because the previous default was over-citing intro statements with garbage.
     # Set higher if your dataset has many multi-fact dense statements.
     max_cites_per_statement: int = _DNA_MAX_CITES_PER_STATEMENT_DEFAULT
+    # BGE pre-filter top-K per atom. Higher = better recall ceiling but more
+    # NLI judge calls (cost scales linearly). On WiCE we found 10 caps gold
+    # recall at 24%; raising to 50 buys ~5x more candidates per atom.
+    topk_per_atom: int = _DNA_TOPK_PER_ATOM_DEFAULT
+    # block_dna mode: candidate unit is a sliding-window block (window sentences,
+    # overlap shared with neighbours). 0-cost validation of "block retrieval"
+    # idea; if it works we'll upgrade to LLM-based semantic segmentation.
+    block_window: int = 5
+    block_overlap: int = 2
     # Optional sink for per-statement D&A trace records (atoms, top-K candidates,
     # signal scores, fusion verdict). Pass an empty list and inspect after run().
     debug_log: list | None = None
@@ -144,7 +153,7 @@ class Pipeline:
         else:
             raise ValueError(f"unknown compute_backend: {b!r}")
         self.jsd = MockJSD()
-        weights = _DNA_NO_JSD_WEIGHTS if self.mode in ("dna", "post_lcs") else FusionWeights()
+        weights = _DNA_NO_JSD_WEIGHTS if self.mode in ("dna", "post_lcs", "block_dna", "block_listwise") else FusionWeights()
         self.fusion = DynamicFusion(weights=weights)
 
     def run(self, sample: Sample, prebuilt: Prediction | None = None) -> Prediction:
@@ -198,13 +207,30 @@ class Pipeline:
                     cursor += len(text)
                     chunk_id_by_cidx[c_idx] = ch.chunk_id
 
+        # block_dna mode: replace per-sentence candidates with sliding-window
+        # blocks. Preserves a parallel lookup so cite materialization can expand
+        # one selected block back to its underlying chunk_ids.
+        block_members_by_cidx: dict[int, list[int]] | None = None
+        if self.mode in ("block_dna", "block_listwise"):
+            from src.utils.block_split import build_sliding_blocks
+            blocks = build_sliding_blocks(
+                sents_raw,
+                window=self.block_window,
+                overlap=self.block_overlap,
+            )
+            if blocks:
+                block_members_by_cidx = {
+                    b["c_idx"]: b["block_member_cidxs"] for b in blocks
+                }
+                sents_raw = blocks
+
         if prebuilt is not None:
             # Reuse a previous run's generator output + parsed statements (e.g.
             # LAC-S baseline preds). Keeps D&A refinement on a fixed input,
             # avoiding stochastic generator drift between runs.
             raw = prebuilt.prediction
             statements = list(prebuilt.statements)
-        elif sample.answer and self.mode in ("dna", "post_lcs", "bm25", "bge"):
+        elif sample.answer and self.mode in ("dna", "post_lcs", "bm25", "bge", "block_dna", "block_listwise"):
             # External-answer path: paraphrase test set provides `sample.answer`
             # as the (already-finalized) text to attribute. Skip generator;
             # sentence-split the answer into Statement records with empty cite,
@@ -225,9 +251,12 @@ class Pipeline:
             statements = [Statement(**s) for s in statements_raw]
 
         # 4. Refine citations per statement.
-        # - dna / post_lcs: BGE pre-filter + LLM-NLI fusion (post_lcs skips decompose)
+        # - dna / post_lcs / block_dna: BGE pre-filter + LLM-NLI fusion
+        #   (post_lcs skips decompose; block_dna uses block-sized candidates)
         # - bm25 / bge: sim-only top-K, no NLI no decompose
-        if self.mode in ("dna", "post_lcs") and statements:
+        if self.mode == "block_listwise" and statements:
+            statements = self._refine_listwise(statements, sents_raw)
+        elif self.mode in ("dna", "post_lcs", "block_dna") and statements:
             statements = self._refine_with_dna(statements, sents_raw)
         elif self.mode in ("bm25", "bge") and statements:
             statements = self._refine_sim_only(statements, sents_raw)
@@ -237,8 +266,13 @@ class Pipeline:
         # dominant-signal-derived relation when D&A produced one. One Citation
         # per cite (instead of collapsing into a single multi-chunk Citation)
         # so the TROVE-style scorer can match relation labels per chunk.
-        def _chunk_id_for(c_idx: int) -> str:
-            return chunk_id_by_cidx.get(c_idx, f"sent::{c_idx}")
+        def _chunk_ids_for(c_idx: int) -> list[str]:
+            # block_dna mode: one selected block → list of underlying sentence
+            # chunk_ids so PRF/wice scorers can match per chunk.
+            if block_members_by_cidx is not None:
+                members = block_members_by_cidx.get(c_idx, [c_idx])
+                return [chunk_id_by_cidx.get(m, f"sent::{m}") for m in members]
+            return [chunk_id_by_cidx.get(c_idx, f"sent::{c_idx}")]
 
         pred_cites: list[Citation] = []
         for st_idx, st in enumerate(statements):
@@ -246,7 +280,7 @@ class Pipeline:
                 rel = self._last_relations.get((st_idx, int(c.st_sent)), "quotation")
                 pred_cites.append(
                     Citation(
-                        chunk_ids=[_chunk_id_for(int(c.st_sent))],
+                        chunk_ids=_chunk_ids_for(int(c.st_sent)),
                         relation=rel,
                     )
                 )
@@ -321,7 +355,7 @@ class Pipeline:
             sim_mat = np.asarray(sim_mat, dtype=np.float32)
 
             # (1) Collect all (atom_idx, c_idx) candidate pairs after BGE pre-filter.
-            k = min(_DNA_TOPK_PER_ATOM, n_sent)
+            k = min(self.topk_per_atom, n_sent)
             pairs: list[tuple[int, int]] = []
             cand_idx_per_atom: list[list[int]] = []
             for i in range(len(atoms)):
@@ -478,5 +512,122 @@ class Pipeline:
                         ],
                     }
                 )
+
+        return out
+
+    # ------------------------------------------------------------------
+    # Listwise LLM refinement
+    # ------------------------------------------------------------------
+
+    def _refine_listwise(
+        self, statements: list[Statement], sents: list[dict]
+    ) -> list[Statement]:
+        """Per statement: BGE pre-filter top-K → single listwise LLM call → parse.
+
+        Instead of scoring each (atom, chunk) pair independently with NLI,
+        present ALL top-K candidates to the LLM at once and ask it to select
+        which ones support the statement. Contrastive reasoning in one call.
+        """
+        if not sents:
+            return statements
+
+        import json as _json
+        import os
+        import re
+
+        import numpy as np
+        from openai import OpenAI
+
+        from src.telemetry.token_tracker import get_tracker
+
+        api_key = os.environ.get("YUNWU_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        base_url = os.environ.get("YUNWU_BASE_URL")
+        if not api_key:
+            raise RuntimeError("YUNWU_API_KEY or OPENAI_API_KEY required for block_listwise")
+        client = OpenAI(api_key=api_key, base_url=base_url)
+        model = (
+            os.environ.get("NLI_MODEL")
+            or os.environ.get("JUDGE_MODEL")
+            or "gpt-4o-mini"
+        )
+
+        cand_texts = [s["content"] for s in sents]
+        n_sent = len(cand_texts)
+
+        stmt_texts = [st.statement for st in statements]
+        sim_mat = np.asarray(
+            self.sim.score_batch(stmt_texts, cand_texts), dtype=np.float32
+        )
+
+        K = min(self.topk_per_atom, n_sent)
+
+        out: list[Statement] = []
+        for st_idx, st in enumerate(statements):
+            statement_text = st.statement
+            if not statement_text.strip():
+                out.append(st)
+                continue
+
+            row = sim_mat[st_idx]
+            if K < n_sent:
+                top_indices = np.argpartition(-row, K - 1)[:K].tolist()
+            else:
+                top_indices = list(range(n_sent))
+            top_indices = sorted(top_indices, key=lambda j: -float(row[j]))
+
+            numbered_cands = "\n".join(
+                f"[{rank}] {cand_texts[j][:500]}"
+                for rank, j in enumerate(top_indices)
+            )
+            prompt = (
+                f"Statement: {statement_text}\n\n"
+                f"Candidate passages (numbered 0-{len(top_indices) - 1}):\n"
+                f"{numbered_cands}\n\n"
+                f"Which passages SUPPORT the statement above? "
+                f'Return ONLY a JSON object: {{"supporting": [list of passage numbers]}}. '
+                f"Only include passages that provide direct evidence for the statement. Be strict."
+            )
+
+            try:
+                resp = client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0,
+                    max_tokens=64,
+                )
+                get_tracker().record_response(model, resp)
+                raw_text = resp.choices[0].message.content or ""
+            except Exception:
+                raw_text = ""
+
+            selected_ranks: list[int] = []
+            try:
+                json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+                if json_match:
+                    data = _json.loads(json_match.group(0))
+                    selected_ranks = [int(x) for x in data.get("supporting", [])]
+            except (ValueError, KeyError, TypeError):
+                pass
+
+            selected_j: list[int] = []
+            for rank in selected_ranks:
+                if 0 <= rank < len(top_indices):
+                    selected_j.append(top_indices[rank])
+            selected_j = selected_j[: self.max_cites_per_statement]
+
+            new_cites = [
+                CitationSpan(
+                    st_sent=int(sents[j]["c_idx"]),
+                    ed_sent=int(sents[j]["c_idx"]),
+                    start_char=int(sents[j]["start_idx"]),
+                    end_char=int(sents[j]["end_idx"]),
+                    cite=str(sents[j]["content"]),
+                )
+                for j in selected_j
+            ]
+            out.append(Statement(statement=statement_text, citation=new_cites))
+
+            for j in selected_j:
+                self._last_relations[(st_idx, int(sents[j]["c_idx"]))] = "quotation"
 
         return out

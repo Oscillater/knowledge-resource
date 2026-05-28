@@ -98,6 +98,10 @@ class VLLMJSD(SignalScorer):
         dtype: str = "float16",
         enforce_eager: bool = True,
         trust_remote_code: bool = False,
+        tensor_parallel_size: int = 1,
+        max_num_seqs: int | None = None,
+        enable_chunked_prefill: bool = False,
+        max_num_batched_tokens: int | None = None,
     ) -> None:
         self.model_path = (
             model_path
@@ -111,6 +115,10 @@ class VLLMJSD(SignalScorer):
         self.dtype = dtype
         self.enforce_eager = enforce_eager
         self.trust_remote_code = trust_remote_code
+        self.tensor_parallel_size = tensor_parallel_size
+        self.max_num_seqs = max_num_seqs
+        self.enable_chunked_prefill = enable_chunked_prefill
+        self.max_num_batched_tokens = max_num_batched_tokens
         self._llm = None  # lazy
         self._tokenizer = None
 
@@ -124,11 +132,18 @@ class VLLMJSD(SignalScorer):
             max_model_len=self.max_model_len,
             gpu_memory_utilization=self.gpu_memory_utilization,
             dtype=self.dtype,
+            tensor_parallel_size=self.tensor_parallel_size,
             enforce_eager=self.enforce_eager,
             trust_remote_code=self.trust_remote_code,
         )
         if self.quantization:
             kwargs["quantization"] = self.quantization
+        if self.max_num_seqs is not None:
+            kwargs["max_num_seqs"] = self.max_num_seqs
+        if self.enable_chunked_prefill:
+            kwargs["enable_chunked_prefill"] = True
+        if self.max_num_batched_tokens is not None:
+            kwargs["max_num_batched_tokens"] = self.max_num_batched_tokens
         self._llm = LLM(**kwargs)
         self._tokenizer = self._llm.get_tokenizer()
         return self._llm

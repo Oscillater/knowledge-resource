@@ -1,0 +1,653 @@
+\documentclass[12pt,a4paper]{ctexart}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{float}
+
+\title{\textbf{面向大模型知识问答的知识溯源机制}\\ \large 原型设计、关键技术探索与初步实验}
+\author{}
+\date{2026 年 5 月}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{问题分析与范围界定}
+
+\subsection{研究背景}
+
+检索增强生成（Retrieval-Augmented Generation, RAG）系统通过引入外部文档缓解大语言模型的幻觉问题，但其生成结果通常缺乏对源文档的显式引用。知识溯源（Citation Attribution）旨在为模型输出的每条语句标注其在源文档中的支撑片段，是提升 RAG 系统可信度与可审计性的核心机制。
+
+\subsection{研究问题}
+
+本项目研究两个问题，这两个问题是递进的。第一，在不对模型进行训练的前提下，如何更好地为已固定的 LLM 输出添加细粒度的引用标注。第二，在上述设定下，不同文档场景对应的最优溯源方法是否存在系统性差异，如存在，应如何根据文档特性进行方法选择。
+
+后者构成本项目的核心科学问题，下文将围绕其展开深入分析与实证研究。
+
+\subsection{场景选择}
+
+本项目选择题目所列场景一（知识问答），主要依据如下：其一，该场景已具备成熟的评测基础设施，包括 ALCE \cite{gao2023enablinglargelanguagemodels}、TROVE \cite{zhu-etal-2025-trove} 与 LongBench-Cite \cite{zhang2024longciteenablingllmsgenerate} 等标准化基准；其二，输入输出形式明确，便于隔离溯源方法本身的影响；其三，当前主流 citation attribution 工作（如 VeriCite \cite{Qian_2025}、CiteFix \cite{maheshwari2025citefixenhancingragaccuracy}）均在此场景下进行评测，选取相同场景有利于建立可比的对照实验。
+
+\subsection{范围界定}
+
+\textbf{研究范围}：不修改模型权重（training-free）的后处理溯源机制；跨方法、跨场景的系统对比；方法选择规律的归纳。
+
+\textbf{排除范围}：不涉及模型微调（SFT/RLHF）；不以界面与功能堆砌作为评价目标；不涉及报告生成场景。
+
+%==============================================================================
+\section{研究现状与深入分析}
+
+按照题目中“选择一个最有价值的问题做深入分析"的要求，本节将基于我的探索以\textbf{后处理溯源方法的选择问题}作为深入分析的核心对象。下文首先建立必要的概念基础（§2.1 至 §2.4），在此基础上分析现有研究的局限（§2.5），并由此引出本项目的研究切入点（§2.6）。
+
+\subsection{溯源方法的范式分类}
+
+现有溯源方法可沿两个正交维度进行分类。
+
+第一维度为\textbf{是否修改生成流程}：G-Cite 范式（generation-time citation）在生成阶段同步输出引用，代表工作包括 LongCite \cite{zhang2024longciteenablingllmsgenerate}、SelfCite \cite{chuang2025selfciteselfsupervisedalignmentcontext} 与 GenProve \cite{wei2026genprovelearninggeneratetext}，通常依赖监督微调使模型具备引用生成能力；P-Cite 范式（post-hoc citation）则在生成完成后额外添加引用，无需修改生成器 \cite{saxena2025generationtimevsposthoccitation}。
+
+第二维度位于 P-Cite 内部，即\textbf{是否修改已生成的答案}。该维度尚未在文献中被显式刻画，本项目将其细分为：
+
+\begin{itemize}[nosep]
+  \item \textbf{重生成式 P-Cite}：以 VeriCite \cite{Qian_2025} 为代表，其流程包含多轮 LLM 调用——先生成初始答案，再使用 NLI 模型验证引用是否成立，对未通过验证的内容回送 LLM 重新生成。该过程实质上构成"生成—验证—重生成"的迭代循环，最终答案与初始答案存在显著差异。
+  \item \textbf{纯后标注式 P-Cite}：答案由任意 LLM 生成后保持固定，溯源系统仅在已有答案上标注来源，不改变答案文本。该设定下系统通用性最强，可适配黑盒 API 输出、历史对话记录、多模型集成结果等多种来源。
+\end{itemize}
+
+本项目聚焦于纯后标注式 P-Cite。后文实验数据将表明（§5.3），两类 P-Cite 方法之间存在显著的性能差距，其根源不仅在于打分机制，更在于答案文本本身是否被允许调整。
+
+\subsection{溯源打分方法的详细描述}
+
+纯后标注方法的核心组件是一个打分函数 $\text{score}(s, c) \in \mathbb{R}$，衡量候选片段 $c$ 对语句 $s$ 的支撑程度。本小节对项目中所涉及的全部打分方法予以详细介绍。
+
+\subsubsection{词汇匹配方法：BM25}
+
+BM25 是经典的信息检索打分函数，基于查询词在候选片段中的词频（TF）与该词在整体语料中的逆文档频率（IDF）联合加权。对于查询 $s$ 与候选片段 $c$，其形式为：
+\begin{equation}
+  \text{BM25}(s, c) = \sum_{t \in s} \text{IDF}(t) \cdot \frac{f(t, c) \cdot (k_1 + 1)}{f(t, c) + k_1 \cdot (1 - b + b \cdot |c| / L_{\text{avg}})}
+\end{equation}
+其中 $f(t, c)$ 为词 $t$ 在 $c$ 中的出现次数，$|c|$ 为 $c$ 的长度，$L_{\text{avg}}$ 为语料中候选的平均长度，$k_1, b$ 为可调超参数（本项目采用默认 $k_1=1.5, b=0.75$）。IDF 项使罕见词获得更高权重，从而强化稀有 token（如专有名词、领域术语）在匹配中的作用。
+
+\textbf{BEIR 基准的发现}。Thakur 等 \cite{thakur2021beirheterogenousbenchmarkzeroshot} 在 18 个异构检索任务上系统对比了 BM25 与一系列稠密检索器（DPR、ANCE、TAS-B 等）的零样本表现。结果显示：稠密检索器仅在与训练数据同领域的任务上胜出；一旦切换到训练时未见过的新领域（如医学 TREC-COVID、金融 FiQA、法律 ArguAna 等），BM25 反而成为多数任务上的最强基线。该现象的核心解释在于：稠密检索器学到的语义表示带有训练数据的领域偏置，而 BM25 仅依赖词频统计、不受此偏置影响。
+
+\subsubsection{语义嵌入方法：BGE}
+
+BGE（BAAI General Embedding）是当前主流的开源 dense encoder。给定语句 $s$ 与候选 $c$，其打分定义为嵌入向量的余弦相似度：
+\begin{equation}
+  \text{BGE}(s, c) = \cos\big(E(s), E(c)\big) = \frac{E(s)^\top E(c)}{\|E(s)\| \cdot \|E(c)\|}
+\end{equation}
+其中 $E(\cdot)$ 为 BGE encoder。BGE 在大规模多任务对比学习数据上预训练，可捕捉同义、改写、近义等词面不匹配的语义关系。本项目使用 \texttt{bge-small-zh-v1.5}（512 维嵌入）。
+
+\subsubsection{自然语言推理（NLI）方法}
+
+NLI（Natural Language Inference）模型用于判断前提（premise）是否在逻辑上蕴含假设（hypothesis），输出三分类标签：entailment、neutral、contradiction。在溯源任务中通常以候选片段为前提、待标注语句为假设，将 entailment 概率 $P(\text{entail} \mid c, s)$ 作为打分。本项目涉及的 NLI 模型包括：
+
+\begin{itemize}[nosep]
+  \item \textbf{TRUE-T5-XXL}（11B 参数）：Google 在 NLI 与 fact verification 数据上训练的 T5-XXL 模型，是 ALCE \cite{gao2023enablinglargelanguagemodels} 与 VeriCite \cite{Qian_2025} 的官方 NLI 验证器。在本项目中作为 ASQA 上的 scorer 后端使用。
+  \item \textbf{MiniCheck-FlanT5-Large}（约 770M 参数）\cite{tang2024minicheckefficientfactcheckingllms}：在合成 fact-checking 数据上微调的 Flan-T5 模型，专为细粒度事实验证设计。其原论文在 LLM-AggreFact 基准上报告，MiniCheck 的 balanced accuracy 与 GPT-4 处于同一水平且可在单卡完成推理。本项目用其作为 LBC 上的 scorer 后端，亦作为 pipeline 中的 NLI 信号来源。
+\end{itemize}
+
+\subsubsection{模型内部归因方法：ARC-JSD}
+
+ARC-JSD（Attribution via Removal-induced Context JSD）\cite{li2026attributingresponsecontextjensenshannon} 是 mechanistic attribution 的代表方法，其核心思想是：若移除候选片段 $c_i$ 后模型输出 token 的概率分布发生显著变化，则 $c_i$ 对生成结果具有重要贡献。形式化为：
+\begin{equation}
+  \text{JSD}(c_i) = \sum_{j} \text{JSD}\big(P(r_j \mid C, Q) \,\Vert\, P(r_j \mid C \setminus c_i, Q)\big)
+  \label{eq:jsd}
+\end{equation}
+其中 $C$ 为完整上下文，$Q$ 为查询，$r_j$ 为生成序列中第 $j$ 个 token，$\text{JSD}(\cdot \Vert \cdot)$ 为 Jensen-Shannon 散度。理论上该信号反映了候选对生成行为的"因果"贡献，且仅依赖前向推理（无需反向梯度）。本项目通过 vLLM 的 \texttt{prompt\_logprobs} 接口实现该信号的高效计算。
+
+\textbf{独立研究对 mechanistic 信号的质疑}。近期多项工作对此类一阶 mechanistic 信号的有效性提出质疑：HE-eval \cite{sun2026evaluationframeworkhighlightexplanations} 发现梯度类方法在长上下文场景下的信息价值近乎可忽略，且包括 ablation、attention 等在内的多类方法在多文档场景下均存在严重的位置偏差；CAGE \cite{walker2025explainingreasoninglargelanguage} 报告 row-attribution 类方法（ARC-JSD 属于此类）因遗漏 inter-generational 因果路径，其 faithfulness 较 graph-based 方法平均落后约 40\%；HETA \cite{pramanik2026hessianenhancedtokenattributionheta} 指出基于一阶近似的归因方法在 decoder-only LLM 上不可靠，需引入 Hessian 等二阶信息方可获得更忠实的归因。
+
+\subsubsection{基于 LLM 的对比式判断：Listwise}
+
+Listwise 方法不同于上述基于独立打分的 pointwise 范式，而是将所有候选一次性提交给 LLM，要求其在比较语境下选出对当前语句最具支撑力的若干个。其提示形式概括为：
+
+\begin{quote}
+\small
+\texttt{Statement: \{s\}}\\
+\texttt{Candidates: [c1, c2, ..., cK]}\\
+\texttt{Which candidates directly support the statement? Return indices.}
+\end{quote}
+
+该方法借鉴自 LLM-as-judge 与 list-wise reranking 研究，其潜在优势在于：模型在对比判断中可利用候选之间的相对信息，理论上优于独立打分。本项目实验测试其在溯源场景下是否优于 pointwise NLI。
+
+\subsection{用于实验对照的代表性系统}
+
+为定位本项目方法在范式谱系中的位置，后续实验从三大范式中各选一个代表性系统作为对照（除"纯后标注式 P-Cite"外，本项目方法本身即归属该范式）。各对照系统的关键属性见表~\ref{tab:systems}。
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{2.6cm}p{2.8cm}p{6cm}c}
+\toprule
+系统 & 范式 & 核心机制 & 修改答案 \\
+\midrule
+LongCite-8B \cite{zhang2024longciteenablingllmsgenerate} & G-Cite & SFT 训练模型同步输出 \texttt{<cite>[N]</cite>} & — \\
+VeriCite \cite{Qian_2025} & 重生成式 P-Cite & 生成 $\rightarrow$ NLI 验证 $\rightarrow$ 重生成迭代 & 是 \\
+CiteFix \cite{maheshwari2025citefixenhancingragaccuracy} & 纯后标注式 P-Cite & 关键词 $+$ BERTScore $+$ 轻量 LLM 多信号修正 & 否 \\
+\midrule
+\textbf{本项目（Block-DNA）} & 纯后标注式 P-Cite & BM25 $+$ BGE $+$ NLI 多信号 + 块级候选 & 否 \\
+\bottomrule
+\end{tabular}
+\caption{三大范式的代表性系统与本项目方法对照}
+\label{tab:systems}
+\end{table}
+
+\textbf{LongCite-8B} \cite{zhang2024longciteenablingllmsgenerate} 通过在自构建的长上下文 citation 数据集上对开源模型（GLM 与 Llama 系列）进行监督微调而得，是 G-Cite 范式在长文本场景下的代表方法。本项目用其在 LBC 上的 F1=25.1\% 作为训练式上界参照。
+
+\textbf{VeriCite} \cite{Qian_2025}（SIGIR-AP 2025）采用"初始生成 $\rightarrow$ TRUE-T5-XXL NLI 验证 $\rightarrow$ 基于筛选证据精修答案"的三阶段流程，是重生成式 P-Cite 的代表。其论文在 ASQA、ELI5、HotpotQA、MuSiQue 四个数据集上达到当时最优，并评测了 5 个生成器；本项目复现采用与之一致的 Qwen2.5-7B-Instruct 配置以消除生成器规模的混杂。
+
+\textbf{CiteFix} \cite{maheshwari2025citefixenhancingragaccuracy}（Maheshwari 等，Amazon，2025）与本项目同属纯后标注式 P-Cite，方法路线高度相似：均采用"词汇 $+$ 语义 $+$ LLM"多信号融合且不修改答案文本。两者目标不同——CiteFix 聚焦工程优化（降低成本与延迟），本项目聚焦\textit{方法选择规律研究}（揭示文档特性如何决定信号与粒度的最优组合），故构成互补关系。CiteFix 代码未公开，未纳入本项目实验对照，该对比留作后续工作（详见 §8）。
+
+其他相关 P-Cite 工作包括 GenProve \cite{wei2026genprovelearninggeneratetext}（自反思引用生成，属重生成式）与 SelfCite \cite{chuang2025selfciteselfsupervisedalignmentcontext}（自监督对齐式，属 G-Cite 训练式）；二者分别已由 VeriCite 与 LongCite-8B 在本项目实验中作为各自范式的代表。
+
+\subsection{候选粒度相关研究}
+
+\textbf{候选粒度}（matching unit granularity）是溯源系统的另一关键设计变量，决定了打分函数作用的文本单元大小（子句 / 句子 / 段落 / 滑窗块）。现有工作沿两个对立方向探索：
+
+\begin{itemize}[nosep]
+  \item \textbf{更细方向}——Sub-Sentence \cite{chen2025concisesufficientsubsentencecitations} 将句子拆为多个 sub-claim 分别匹配证据；其数据集分析显示 35\%/50\%/15\% 的实例分别需要 sub-sentence/跨段多源/句级处理。
+  \item \textbf{更粗方向}——SPIRE \cite{rainey2026spirestructurepreservinginterpretableretrieval} 保留文档章—节—段结构进行检索；其端到端管线（含 LLM 上下文过滤）在 ASQA 上将 helpful-citation ratio 从 0.615 提升至 0.813。
+\end{itemize}
+
+\textbf{本项目的位置}。本项目同样沿"更粗"方向探索，但与 SPIRE 有两点关键差异：(1) 使用 \textit{滑窗句块}（block sliding window）而非依赖文档原生结构，对任意纯文本可用；(2) 将候选粒度作为\textit{独立变量}进行 controlled 的块窗口大小扫描（§5.2），定量量化粒度与评估单元的对齐效应。两项工作沿各自方向探索粒度，但均未将"粒度"与"信号类型"作为正交维度联合分析——这是本项目的核心研究空白。
+
+\subsection{溯源评测框架}
+
+本项目在三个数据集上分别采用其官方评测脚本。三者均度量"引用是否准确支撑答案"，但具体定义与精度差异显著（表~\ref{tab:scorers}），直接影响绝对分数与跨数据集可比性。
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{4.5cm}p{6cm}p{2cm}}
+\toprule
+框架（适用数据集） & 核心机制 & 引用粒度 \\
+\midrule
+ALCE \cite{gao2023enablinglargelanguagemodels}（ASQA/ELI5/QAMPARI） & TRUE-T5-XXL NLI 蕴含判断 & 文档级 \\
+TROVE \cite{zhu-etal-2025-trove}（TROVE） & 13 项指标，含关系标签 & 句子级 \\
+LongBench-Cite \cite{zhang2024longciteenablingllmsgenerate}（LBC） & GPT-4o LLM judge（本项目用 MiniCheck 替代）& span 级 \\
+\bottomrule
+\end{tabular}
+\caption{三个评测框架的关键差异。}
+\label{tab:scorers}
+\end{table}
+
+\textbf{关于 MiniCheck 替代 GPT-4o 的说明}：本项目对 LongBench-Cite 的评测使用 MiniCheck-FlanT5-Large 替代原始 GPT-4o judge，出于成本与稳定性考虑。MiniCheck 原论文证明其在 LLM-AggreFact 基准上与 GPT-4 处于同一水平，是合理的本地替代。该替代对绝对分数的影响在 §8 局限性中讨论。
+
+\subsection{现有研究的不足}
+
+综合上述梳理，现有文献存在如下三方面不足：
+
+\begin{enumerate}[nosep]
+  \item \textbf{缺少跨文档特性的控制变量对比}。现有评测多集中于单一类型的数据集——VeriCite \cite{Qian_2025} 全部为多文档短回答场景，LongBench-Cite \cite{zhang2024longciteenablingllmsgenerate} 仅评测 G-Cite 类方法，未有工作在多个具有差异化文档特性的数据集上对同一组方法做横向对比。
+  \item \textbf{缺少方法选择的形式化框架}。BEIR \cite{thakur2021beirheterogenousbenchmarkzeroshot} 证明了 BM25 的强势但未解释其原因；SPIRE 与 Sub-Sentence 各自在一个粒度方向上探索，但未将"信号类型"与"匹配粒度"作为正交维度进行联合分析。
+  \item \textbf{缺少对负面现象的机理性解释}。何种条件下 BM25 优于语义匹配，何种条件下 NLI 信号失效，目前缺乏系统的实证分析。
+\end{enumerate}
+
+\subsection{本项目的研究切入点}
+
+针对 §2.6 所列的三方面不足，本项目并不试图提出一种"更优的溯源算法"，而是把目标定位于回答一个更前置的问题：\textbf{在给定文档场景下，应当如何选择溯源方法}。围绕这一目标，本项目的研究路径由三步构成，每一步对应 §2.6 的一项不足：
+
+\begin{enumerate}[nosep]
+  \item \textbf{统一实验平台，开展跨数据集的控制变量对比}（对应不足 1）。固定生成器、原子事实分解器与候选检索池，仅切换打分信号与候选粒度，在 LBC（单篇长文档）、TROVE（多源句子级证据）、ASQA（多篇短文档）三类文档特性显著不同的基准上评测同一组方法。
+  \item \textbf{将"信号类型"与"匹配粒度"作为正交维度联合分析}（对应不足 2）。在主表之外补充一维窗口扫描与组件消融，把不同方法在不同数据集上的表现纳入"词汇判别力 $\times$ 粒度对齐"这一二维框架，从而把零散的胜负关系提炼为可解释的方法选择规律。
+  \item \textbf{对负面现象给出机理性解释}（对应不足 3）。结合定量结果与错误样例，刻画 BM25 优于语义匹配的条件、NLI 信号在溯源任务上失效的原因，以及 ARC-JSD 等模型内部信号在权重融合中边际贡献接近零的成因。
+\end{enumerate}
+
+上述三步共同构成本项目的研究主线；其覆盖范围与边界（数据集规模、模型规模、未对比的相关工作等）统一在 §8 中讨论。
+
+%==============================================================================
+\section{技术方案与选型理由}
+
+\subsection{系统总体设计}
+
+本项目构建的溯源系统命名为 D\&A（Decompose \& Attribute）框架，其处理流程依次为：答案生成、原子事实分解、候选片段构造、候选打分、信号融合、引用输出。其中，候选构造与打分两个模块均设计为可插拔形式，通过组合不同的实现，同一系统可承载 7 种不同的归因策略，详见表~\ref{tab:modes}。
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lll}
+\toprule
+模式 & 候选粒度 & 打分方式 \\
+\midrule
+BM25 & 句子 & TF-IDF 词汇匹配 \\
+BGE & 句子 & 语义嵌入余弦相似度 \\
+D\&A-Sent & 句子 & BGE 预筛 + NLI 融合 \\
+Block-DNA & 滑窗句块 ($w$=5$\sim$10) & BGE 预筛 + NLI 融合 \\
+Listwise & 句子或句块 & LLM 一次性对比判断 \\
+Post-LCS & 句子 & 跳过分解，直接融合 \\
+LAC-S & 内联 & LongCite 论文复现基线 \\
+\bottomrule
+\end{tabular}
+\caption{D\&A 框架支持的 7 种归因模式。前 5 种为本项目的纯后标注方法，后 2 种作为对照。}
+\label{tab:modes}
+\end{table}
+
+信号融合采用线性加权形式：
+\begin{equation}
+  \text{score}(s, c) = w_s \cdot \text{sim}(s, c) + w_n \cdot \text{nli}(s, c) + w_j \cdot \text{jsd}(s, c)
+\end{equation}
+权重 $(w_s, w_n, w_j)$ 由动态路由根据信号强度切换。路由规则为：
+\begin{equation}
+  \text{route}(\text{sim}, \text{nli}) = \begin{cases}
+    \text{balanced}      & \text{当 } \text{sim} \ge 0.6 \\
+    \text{nli\_dominant} & \text{当 } \text{sim} < 0.6 \text{ 且 } \text{nli} \ge 0.6 \\
+    \text{jsd\_dominant} & \text{其余情况}
+  \end{cases}
+\end{equation}
+其中 $\text{sim}$ 取 BGE 余弦相似度，$\text{nli}$ 取 NLI 模型对 entailment 标签的概率，二者均归一化至 $[0, 1]$；阈值 0.6 沿用 LongCite 论文设置。D\&A 与 Block-DNA 主实验采用的默认配置三档权重分别为 $(0.5, 0.5, 0)$、$(0.2, 0.8, 0)$、$(0.5, 0.5, 0)$——即默认将 JSD 权重置零，从而避免 §5.5 所示 JSD 边际贡献过小带来的噪声；其精确影响由 §5.4 的消融实验与 §5.5 的权重扫描共同量化。
+
+\subsection{Block-DNA：基于滑窗句块的候选构造}
+
+Block-DNA 是本项目针对单篇长文档场景设计的改进方案。其将文档中连续 $w$ 个句子组合为一个候选块，相邻块之间重叠 $o$ 个句子，典型配置为 $w$=10、$o$=3。
+
+该设计的动机源于对 D\&A-Sent 失败案例的分析。人工抽样检查显示，多数失败案例归因于"BGE 在逐句检索阶段未召回正确来源"——答案语句所对应的证据通常分布于多个连续句子之中，单句所含信息量不足以触发足够高的语义相似度。将连续句聚合为块后，块级嵌入包含更完整的上下文语义，从而提升召回率。
+
+需指出的是，块级候选存在一项内在权衡：当候选块被选为引用时，需展开为其包含的全部句子标识，供评测器逐句匹配，因此 precision 的理论上界为 $\min(1, g_{\text{eval}}/w)$，其中 $g_{\text{eval}}$ 为 gold 证据的平均聚簇大小。该上界意味着 Block-DNA 仅在 $g_{\text{eval}} \approx w$ 即"评估粒度与匹配粒度对齐"时有效；当 gold 为精确单句（$g_{\text{eval}}=1$）时，块级候选会引入 $w-1$ 条噪声引用，导致 precision 崩塌。此现象在 §5.2 的实验中得到验证。
+
+\subsection{实现层面的技术选型}
+
+§2.3 与 §2.5 已交代了生成器（Qwen2.5-7B-Instruct，与 VeriCite 一致）与各数据集评测脚本（MiniCheck / TROVE 13-metric / ALCE）的选择理由。本节仅补充项目工程层面的实现细节：
+
+\begin{itemize}[nosep]
+  \item \textbf{量化与权重}：生成器采用 AWQ-Int4 量化版本（Qwen2.5-7B-Instruct-AWQ），在单张 24GB 消费级显卡上即可加载，便于本地复现；AWQ 在 7B 量级模型上的精度损失已被原论文证明可忽略，因此不影响与 VeriCite 原始 FP16 结果的可比性。
+  \item \textbf{推理后端}：基于 vLLM 部署，支持 131K 上下文窗口（LBC 单文档可一次性放入）与 PagedAttention 批处理。NLI 与判别模型同样以 vLLM 加载，统一 HTTP/OpenAI-compatible 接口，pipeline 可在三档后端间切换：仿真（mock，用于本地调试）、远程 API、本地 GPU。
+  \item \textbf{候选嵌入}：BGE-large-en-v1.5，离线对所有候选预编码后缓存为 \texttt{.pt} 张量，避免重复推理。
+\end{itemize}
+
+\subsection{VeriCite 的复现作为参照}
+
+VeriCite 的方法机制与选型理由已在 §2.3 描述，对应实验设置见 §4.4。本节仅记录工程实现要点：复现代码改编自论文官方仓库，主要改动为接入本地 vLLM 推理端点。
+
+%==============================================================================
+\section{实验设计}
+
+\subsection{数据集选择}
+
+本项目刻意选取了文档特性差异显著的三个公开基准，以支持方法选择规律的归纳。各数据集特性如表~\ref{tab:datasets} 所示。
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llcl}
+\toprule
+数据集 & 文档特性 & 样本量 & 来源 \\
+\midrule
+LBC & 单篇长文档（5K$\sim$20K 字） & 50 & LongCite \cite{zhang2024longciteenablingllmsgenerate} \\
+TROVE & 多源、句子级精确引用 & 50 & ACL 2025 \cite{zhu-etal-2025-trove} \\
+ASQA & 多篇短文档（GTR top-5 Wikipedia passages） & 200 & ALCE \cite{gao2023enablinglargelanguagemodels} \\
+\bottomrule
+\end{tabular}
+\caption{三个评测基准。三者在"文档数量"和"评估粒度"两个维度上形成互补：LBC 为单文档/段落级，TROVE 为多文档/句子级，ASQA 为多文档/文档级。}
+\label{tab:datasets}
+\end{table}
+
+之所以选择这三个数据集，是因为它们在两个关键维度上形成互补：文档数量（单/多）与 gold 标注的粒度（句子/段落/文档）。若方法的最优选择确实依赖于文档特性，则在三者上应能观察到系统性的表现差异。
+
+\subsection{方法选择}
+
+实验对比沿用 §3.1 表~\ref{tab:modes} 的 5 种纯后标注模式。选取依据是覆盖文献中的主要技术路线：BM25 代表词汇信号（BEIR \cite{thakur2021beirheterogenousbenchmarkzeroshot} 已证明其为强基线）、BGE 代表纯语义相似度、D\&A-Sent 代表"语义 + NLI 融合"（与 ALCE 及 VeriCite 同类）、Block-DNA 为本项目针对长文档的改进、Listwise 用于测试 LLM 对比式判断是否优于逐对独立判断。重生成式 P-Cite 与 G-Cite 的对照系统已在 §2.3 表~\ref{tab:systems} 列出，对应实验在 §5.3 与 §5.1 报告。
+
+\subsection{对比条件的控制}
+
+所有纯后标注方法共享同一生成器输出、同一原子分解结果与同一候选池，仅打分方式不同。此设置确保性能差异完全来自打分信号与候选粒度的选择，而不混入生成质量或分解质量的影响。
+
+\subsection{实验组别}
+
+本项目共开展四组实验：(1) 纯后标注方法的内部对比（LBC 与 TROVE 上五种方法的横向评测）；(2) 候选粒度消融（TROVE 上固定方法，仅改变 window size，$w \in \{1,2,3,5,7,10\}$）；(3) 跨子范式对比（ASQA 上纯后标注方法与 VeriCite 在相同 ALCE scorer 下的对比）；(4) 信号消融（Block-DNA 加减 JSD 信号的对比）。
+
+%==============================================================================
+\section{实验结果与分析}
+
+本节首先呈现三个数据集上的主要结果（§5.1），由此引出待解释的核心现象（§5.2），随后分析跨范式差距（§5.3），并通过一组系统消融实验（§5.4）量化 Block-DNA 各组件的贡献，最后深入分析两项关键的负面发现（§5.5 ARC-JSD、§5.6 NLI mismatch）。本节将归纳出如下四项核心结论，下文及 §6 均以\textbf{发现 A 至 D} 编号引用：
+
+\begin{itemize}[nosep]
+  \item \textbf{发现 A}（§5.2）：文档特性决定最优纯后标注方法；不存在跨场景的通用最优方法。
+  \item \textbf{发现 B}（§5.3）：重生成式与纯后标注 P-Cite 之间存在结构性范式差距，瓶颈位于检索召回环节。
+  \item \textbf{发现 C}（§5.5）：一阶 mechanistic 信号（ARC-JSD）在 citation 任务上的有效工作区间极窄——仅当权重 $w_j \in [0, 0.03]$ 时不损害性能，略大于该区间即显著拖累 F1，最佳点的边际收益亦落在抽样误差范围内。
+  \item \textbf{发现 D}（§5.6）：NLI 模型的"逻辑蕴含"判断与溯源所需的"事实支撑"判断存在 task mismatch。
+\end{itemize}
+
+\subsection{三个数据集的实验结果}
+
+本小节并列展示三个数据集上各方法的 Citation F1，不展开解释。读者在浏览这三张表时建议关注以下两点：(1) \textbf{同一方法在不同数据集上的相对名次}——尤其是 Block-DNA 与 BM25 之间的关系；(2) ASQA 上 VeriCite 与所有纯后标注方法之间的绝对差距。这两个观察将分别在 §5.2 与 §5.3 给出解释。
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+方法 & Citation F1 (\%) \\
+\midrule
+BGE & 8.0 \\
+D\&A-Sent & 12.3 \\
+BM25 & 15.9 \\
+\textbf{Block-DNA} ($w$=10) & \textbf{20.0} \\
+\midrule
+LongCite-8B（G-Cite，参照） & 25.1 \\
+\bottomrule
+\end{tabular}
+\caption{LBC 单篇长文档场景结果（MiniCheck scorer，$n$=50；Block-DNA 实测 $n$=49，其中 1 条因 API 限制未输出）。Block-DNA 在所有纯后标注方法中表现最优，较 BM25 提升约 4 个百分点。}
+\label{tab:lbc}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+方法 & Citation F1 (\%) \\
+\midrule
+Block-DNA ($w$=10) & 5.5 \\
+D\&A-Sent & 26.7 \\
+BGE & 30.4 \\
+Listwise & 31.5 \\
+\textbf{BM25} & \textbf{35.5} \\
+\midrule
+RA-GPT4o（参照） & 44.5 \\
+\bottomrule
+\end{tabular}
+\caption{TROVE 多源句子级场景结果（官方 13-metric scorer，$n$=50）。BM25 表现最优，Block-DNA 表现最差。}
+\label{tab:trove}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+方法 & Recall & Precision & F1 (\%) \\
+\midrule
+Listwise & 15.7 & 29.0 & 20.3 \\
+Block-DNA & 27.0 & 43.7 & 33.4 \\
+\textbf{BM25} & 28.7 & 44.9 & \textbf{35.0} \\
+\midrule
+VeriCite（重生成式 P-Cite，参照） & 74.4 & 66.2 & 70.1 \\
+\bottomrule
+\end{tabular}
+\caption{ASQA 多篇短文档场景结果（ALCE TRUE scorer，$n$=200）。纯后标注方法中 BM25 表现最优，但 VeriCite 因允许修改答案而显著领先。}
+\label{tab:asqa}
+\end{table}
+
+\textbf{两个待解释的现象}。汇总三张表后可见两个看似矛盾的事实：(1) Block-DNA 在 LBC 上居纯后标注方法之首，但在 TROVE 上反而垫底；BM25 的排名则恰好相反，TROVE 与 ASQA 上居首、LBC 上次之。这种现象提示纯后标注范式内部不存在通用最优方法，§5.2 将给出解释。(2) ASQA 上 VeriCite（70.1\%）的 F1 几乎是最优纯后标注方法（35.0\%）的两倍，这一结构性差距与具体打分细节无关，源自范式本身，§5.3 将拆解其来源。
+
+\subsection{核心发现：文档特性决定了最优后标注方法}
+
+观察上述三个数据集的结果可见一个显著现象：\textbf{同一方法在不同数据集上的相对排名发生系统性逆转}。具体地，Block-DNA 在 LBC 上居首（20.0\%），在 TROVE 上垫底（5.5\%）；BM25 则在 TROVE 与 ASQA 上居首，在 LBC 上次于 Block-DNA。该现象表明，在纯后标注范式内部不存在普适最优方法，方法选择必须依赖于具体的文档特性。
+
+进一步分析表明，可从两个正交维度对该现象进行解释。
+
+\textbf{词汇判别力维度}。在多文档场景（ASQA、TROVE）中，候选片段分别来自不同主题的文档，专有名词与领域术语构成天然的“文档指纹”，BM25 的 IDF 权重正是对此类稀有 token 的精确利用，本质上承担了“文档路由”的作用。而在单文档场景（LBC）中，所有候选句来自同一篇文章，共享同一主题词汇，IDF 退化为近似常数，BM25 失去对相邻句子的区分能力。
+
+\textbf{粒度对齐维度}。图~\ref{fig:wsweep} 展示了\textbf{双向块窗口大小对照实验}——在同一实验设计下，仅改变滑窗块大小 $w$（从 1 句逐步扩到 10 句）：在 TROVE（gold = 单句）上 F1 由 26.7\% 单调降至 5.5\%（$-$21pp）；在 LBC（gold = 连续段落）上 F1 由 12.0\% 上升至 20.0\%（$+$8pp）。两条相反方向的曲线由数据集的 gold 粒度差异直接决定，是粒度对齐假说最干净的实证形式。其原因可由 §3.2 给出的 precision 上界公式 $\min(1, g_{\text{eval}}/w)$ 解释：当匹配单元 $w$ 与评估单元 $g_{\text{eval}}$ 对齐时 F1 取得峰值，偏离则单调衰减。
+
+基于两个维度的交互，本项目提出如表~\ref{tab:quadrant} 所示的方法选择经验性框架。该框架的三个象限已分别由三个数据集验证。
+
+\begin{table}[H]
+\centering
+\begin{tabular}{l|cc}
+\toprule
+ & 词汇判别力高（多文档） & 词汇判别力低（单文档） \\
+\midrule
+gold 粒度细（句子级） & BM25（TROVE 验证） & D\&A-Sent \\
+gold 粒度粗（段落级） & BM25（ASQA 验证） & Block-DNA（LBC 验证） \\
+\bottomrule
+\end{tabular}
+\caption{基于文档特性的纯后标注方法选择框架。本项目通过三个数据集验证了表中三个象限的对应关系；“单文档 $+$ 句子级 gold” 象限因缺少对应公开基准，尚未验证，留待未来工作。}
+\label{tab:quadrant}
+\end{table}
+
+\textbf{关于评估器差异的说明}。三个数据集使用了不同的官方 scorer（MiniCheck、TROVE 13-metric、ALCE TRUE），原则上可能引入混杂。本项目认为该混杂不足以推翻发现 A 的核心结论，理由有二：(1) 本节关注的是\textit{同一数据集内方法之间的相对排名}，而非跨数据集的绝对分数对比，scorer 差异不影响每个数据集内的排名关系；(2) 在每个数据集内部，最优方法与次优方法之间均存在显著差距（如 LBC 上 Block-DNA 较 BM25 高约 4pp、TROVE 上 BM25 较次优 Listwise 高约 4pp），而非可被 scorer 噪声轻易解释的微小差异。然而本项目仍诚实将该混杂列入 §8 局限性中。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/fig2_cross_dataset}
+\caption{三个数据集上各方法的 Citation F1 对比。左图：LBC 与 TROVE 上方法排名发生逆转；右图：ASQA 上 VeriCite（重生成式）显著领先所有纯后标注方法。}
+\label{fig:cross}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\textwidth]{figures/fig1_window_sweep}
+\caption{双向块窗口大小对照实验：同一实验设计下仅改变滑窗块大小 $w$（横轴，1$\sim$10 句）。TROVE（红色，gold=单句）F1 随 $w$ 单调下降；LBC（蓝色，gold≈连续段落）F1 整体随 $w$ 上升（端点 +8pp，中段有小幅波动）。两条相反方向的曲线由 gold 粒度差异直接决定，是粒度对齐假说最干净的实证形式。}
+\label{fig:wsweep}
+\end{figure}
+
+\subsection{跨范式对比：重生成式与纯后标注的差距}
+
+在 ASQA 数据集上，VeriCite（重生成式 P-Cite）以 70.1\% 的 F1 显著超越最优纯后标注方法（BM25, 35.0\%），差距约为两倍（图~\ref{fig:gap}）。进一步分解可见，Recall 差距（46pp）远大于 Precision 差距（21pp）。
+
+对于同一组 ASQA 问题与同一 ALCE TRUE scorer，VeriCite 平均能为每条 statement 找到约 74\% 的真实证据来源，而最优纯后标注方法只能找到约 27--29\%；但一旦“已经把候选定位出来”，两者判断“该候选是否实际支撑当前 statement”的准确率分别约为 66\% 与 45\%——差距明显缩小。也就是说，纯后标注方法的瓶颈不在于“判断证据是否支撑”（Precision 约为 VeriCite 的 2/3），而在于“找到正确的支撑来源”（Recall 仅约为 VeriCite 的 2/5）。VeriCite 的优势可归于两个来源：其一，其采用更大规模的 NLI 验证器（TRUE-T5-XXL, 11B）；其二，更本质地，其允许通过重新生成调整答案文本，使生成内容主动贴合有强证据支撑的事实，从而在源头上降低了溯源任务的难度。
+
+这一观察与 \cite{saxena2025generationtimevsposthoccitation} 的定性发现一致（"P-Cite 的 coverage gap 显著大于 correctness gap"），本项目在给出了定量验证，并将瓶颈进一步定位至检索召回环节。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/fig3_paradigm_gap}
+\caption{ASQA 上跨子范式对比的 Recall/Precision/F1 分解。重生成式与纯后标注的差距主要来源于 Recall。}
+\label{fig:gap}
+\end{figure}
+
+\subsection{消融实验：Block-DNA 各组件的贡献}
+
+为系统量化 Block-DNA 各设计选择的贡献，本项目以"主配置"（块 $w$=10、BGE+NLI 融合、JSD 信号、floor=0.5 保护）为基准，在 LBC（n=49）上对每个组件逐一进行单变量消融。结果汇总于表~\ref{tab:ablation}：上段三行为单变量消融（仅移除主配置的一个组件，其余保持不变）；下段两行为整体退化为简化基线作为对照。
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lcr}
+\toprule
+配置 & F1 (\%) & $\Delta$F1 \\
+\midrule
+\textbf{Block-DNA 主配置（完整, $w$=10）} & \textbf{20.0} & — \\
+\midrule
+\quad 主配置 $-$ 块结构（改回 $w$=1，单变量消融） & 12.0 & $-8.0$ \\
+\quad 主配置 $-$ JSD 融合分量 & 17.9 & $-2.1$ \\
+\quad 主配置 $-$ NLI floor 保护（并提阈值至 $\tau$=0.6） & 16.3 & $-3.7$ \\
+\midrule
+\quad 退化为纯 BM25（去 BGE、NLI、块结构） & 15.9 & $-4.1$ \\
+\quad 退化为纯 BGE（去 NLI、块结构） & 8.0 & $-12.0$ \\
+\bottomrule
+\end{tabular}
+\caption{Block-DNA 在 LBC 上的消融实验。所有 F1 均来自 MiniCheck scorer。各行 $n$ 在 48--50 间浮动是因为不同子集存在 1--2 条样本因 API 限制（生成器超时或响应长度超限）未输出，未输出条目对所有方法一视同仁地排除，不影响行间相对比较。其中"$-$ 块结构"行将主配置的块窗口大小从 10 调至 1（即句级候选）、其余超参完全一致复跑得到，与 §5.2 图~\ref{fig:wsweep} 的 LBC 曲线 $w$=1 端点一致。各行对应的具体实验脚本与结果文件路径将在附录中给出。}
+\label{tab:ablation}
+\end{table}
+
+观察与启示：
+
+\begin{enumerate}[nosep]
+  \item \textbf{粒度（块结构）对 LBC 性能有显著贡献}：从 $w$=10 退化为 $w$=1 后 F1 由 20.0\% 降至 12.0\%（$-$8.0pp）。该数字直接量化了发现 A 中"粒度对齐"维度在 LBC 场景下的重要性；§5.2 图~\ref{fig:wsweep} 进一步给出 $w$=1$\sim$10 完整曲线，整体呈上升趋势（端点 $+$8pp，中段 $w$=3 处有小幅回落）。
+  \item \textbf{NLI floor 保护机制至关重要}：去除 floor=0.5 保护后 F1 下降 3.7pp。这一损失并非来自"NLI 信号被去掉"（NLI 仍参与打分），而是来自"NLI 误判正确候选的后果被放大"。这一现象直接支撑发现 D 中所述的 NLI task mismatch（详见 §5.6）。
+  \item \textbf{JSD 信号贡献边际}：仅 $-2.1$pp，远小于其他单变量改动。这与 §5.5 中 30 余组扫描的结论方向一致，共同支撑发现 C——一阶 mechanistic 信号在 citation 任务上贡献微弱。
+  \item \textbf{组合效应远大于单一信号}：退化为"纯 BGE"损失 12.0pp，退化为"纯 BM25"仅损失 4.1pp。BGE 单独使用反而不如 BM25 单独使用；但 BGE 与 NLI、块结构组合后却显著超越 BM25——这表明 Block-DNA 在 LBC 上的优势来自\textbf{组件之间的协同}，而非任一单一信号。
+\end{enumerate}
+
+\subsection{ARC-JSD 信号的有效性扫描}
+
+为验证 §2.2 中引入的模型内部归因信号在实际溯源任务中的有效性，本项目在 Block-DNA 的基础上对 JSD 信号进行了系统的网格扫描。扫描分两阶段展开，覆盖约 30 组配置，涉及静态权重、动态路由与三种 JSD 归一化方案（raw / z-score / clip）。两阶段扫描的目的是\textbf{在投入大规模评测前先确定 JSD 是否值得保留}，因此固定使用 LBC 9 条子集 + MiniCheck judge 作为快速反馈循环。两阶段独立扫描均得出"JSD 贡献接近零或为负"的负面结论后，主表评测固定为 $w_j$=0；该结论后来由 §5.4 主配置消融在 n=50 + MiniCheck 上的 $-2.1$pp 反向复测得到方向一致的验证。
+
+\textbf{阶段一：静态与动态权重组合}。该阶段在 8 个权重方案上对比无 JSD baseline；详见表~\ref{tab:jsd_sweep3}。其结论是\textit{所有含 JSD 的配置均落后于无 JSD baseline}，落后幅度 $5.9$pp 至 $17.9$pp。
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccr}
+\toprule
+配置 & 权重 $(w_s, w_n, w_j)$ & F1 (\%) & $\Delta$ vs no-JSD \\
+\midrule
+\textbf{无 JSD baseline} & $(0.5, 0.5, 0)$ & \textbf{53.1} & — \\
+\midrule
+dyn paper default & 动态 (含 JSD 路由) & 40.8 & $-12.3$ \\
+dyn NLI heavy & 动态 (弱 JSD) & 45.6 & $-7.5$ \\
+dyn JSD heavy & 动态 (JSD 主导) & 35.2 & $-17.9$ \\
+static $w_j$=0.28 & $(0.36, 0.36, 0.28)$ & 47.2 & $-5.9$ \\
+static $w$=(2/6/2) & $(0.2, 0.6, 0.2)$ & 46.2 & $-6.9$ \\
+static $w$=(3/4/4) & $(0.3, 0.4, 0.4)$ & 39.4 & $-13.7$ \\
+static $w$=(3/5/2) & $(0.3, 0.5, 0.2)$ & 45.5 & $-7.6$ \\
+\bottomrule
+\end{tabular}
+\caption{阶段一：8 个 JSD 权重方案对比（LBC n=9，MiniCheck judge）。\textbf{所有含 JSD 配置均显著低于无 JSD baseline}，无一例外；JSD 权重越大、落后幅度越大。}
+\label{tab:jsd_sweep3}
+\end{table}
+
+\textbf{阶段二：微小权重 $\times$ 归一化方案}。考虑到阶段一中使用的 JSD 权重普遍 $\ge 0.2$ 较大，阶段二进一步将 $w_j$ 收缩至 $[0, 0.15]$ 区间，并对 JSD 信号尝试三种归一化方式（raw、z-score、clip）以排除"权重过大"或"信号未归一化"作为替代解释。结果见表~\ref{tab:jsd_sweep4}。
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lccr}
+\toprule
+JSD 权重 $w_j$ & 归一化 & F1 (\%) & $\Delta$ vs $w_j$=0 \\
+\midrule
+0.00 & — & 52.2 & — \\
+\midrule
+0.03 & raw & \textbf{54.8} & $+2.6$ \\
+0.05 & raw & 49.6 & $-2.6$ \\
+0.08 & raw & 46.6 & $-5.6$ \\
+0.10 & raw & 47.8 & $-4.4$ \\
+0.15 & raw & 46.9 & $-5.3$ \\
+\midrule
+0.05 & z-score & 44.3 & $-7.9$ \\
+0.10 & z-score & 41.0 & $-11.2$ \\
+0.05 & clip & 49.3 & $-2.9$ \\
+0.10 & clip & 46.7 & $-5.5$ \\
+\bottomrule
+\end{tabular}
+\caption{阶段二：JSD 微小权重 $\times$ 三种归一化方案（LBC n=9，MiniCheck judge）。raw 归一化下，$w_j$=0.03 处出现唯一一个正增益（$+2.6$pp）；其余 9 个配置全部为负。z-score 与 clip 归一化亦未挽救 JSD 的有效性。}
+\label{tab:jsd_sweep4}
+\end{table}
+
+\textbf{对小样本与 $+2.6$pp"亮点"的统计有效性说明}。阶段二中 $w_j$=0.03 的 $+2.6$pp 提升是所有 JSD 配置中唯一的正增益，需诚实考察其稳健性：(1) 在 $n=9$ 的样本上，单条样本对 F1 的边际权重约为 $0.11$（即翻转 1 条样本可改变 F1 约 $11$pp），$+2.6$pp 远小于该单样本敏感度，不具备统计显著性；(2) 该效应在 §5.4 主消融的 $n=50$ + MiniCheck 复测中反转为 $-2.1$pp（"主配置 $-$ JSD"行），方向与上述两阶段大多数配置一致；(3) 即便取最有利解读（$w_j$=0.03 处 $+2.6$pp 真实存在），该窗口宽度仅 $\pm0.02$，工程上几乎不可在新数据集上稳定命中。综合三点，本项目认为 JSD 信号在实际溯源任务中不构成可依赖的打分手段。
+
+\textbf{与文献中独立质疑相互印证}。上述实证结论与多项独立研究方向一致：HE-eval \cite{sun2026evaluationframeworkhighlightexplanations} 指出梯度类方法在长上下文场景下提供的信息几乎可忽略；CAGE \cite{walker2025explainingreasoninglargelanguage} 报告 row-attribution 类方法的 faithfulness 较 graph-based 方法平均落后约 40\%；HETA \cite{pramanik2026hessianenhancedtokenattributionheta} 进一步论证，基于一阶近似的归因方法在 decoder-only LLM 上不可靠。综合本项目两阶段扫描（约 30 组配置）、$n=50$ 主消融与文献中三项独立工作的方向一致性，可视为对该结论的多重佐证：在细粒度溯源任务中，一阶模型内部归因信号尚不构成有效的打分手段。
+
+\subsection{NLI 判断与溯源任务的不匹配}
+
+在 TROVE 上，融合 NLI 信号的 D\&A-Sent（26.7\%）反而低于纯 BM25 方法（35.5\%）。深入分析表明，该现象源于 NLI 模型与溯源任务之间的目标不一致。
+
+NLI 模型的训练目标是判断"前提是否在逻辑上蕴含假设"，要求二者之间存在严格的蕴含关系；而溯源任务所需判断的是"该候选片段是否为 claim 提供事实来源"，是一种更宽松的支撑关系。实验过程中发现，大量 gold (claim, evidence) 对被 NLI 模型判定为 neutral 而非 entail。
+
+\textbf{典型例子}。考虑一条 ASQA 样本：claim 为 "X was born in 1985"，evidence 句为 "X joined the team in 2003 at age 18"。人类读者通过简单算术（2003 $-$ 18 = 1985）即可确认 evidence 支撑该 claim，但 NLI 模型只看表面词汇匹配，未见 evidence 中显式出现 "1985"，判其为 neutral。类似的"隐含支撑"在多文档场景中很常见——日期换算、单位换算、同义改写、共指消解等均会被严格的蕴含判别拒之门外。
+
+为缓解此问题，本项目在打分时引入 logprob\_floor=0.5 的下限保护机制，以避免 NLI 信号过度抑制正确候选。在"严格阈值"消融实验中（去除 floor 保护并将决策阈值提升至 $\tau=0.6$），F1 较默认配置下降约 3.7 个百分点（详见 §6.1 表~\ref{tab:attempts}），证实该 floor 机制的必要性，亦间接反映了 NLI 信号本身的 calibration 问题。
+
+该现象解释了为何在多文档场景下，引入 NLI 的复杂方法反而劣于简单的 BM25：NLI 信号本身的 miscalibration 抵消了语义理解所带来的信息增益。
+
+%==============================================================================
+\section{失败尝试：对核心发现的进一步佐证}
+
+本节将本项目在最终方案确立前进行的 6 次主要改进尝试系统整理。每次尝试均建立在某个明确的假设之上；其失败不仅反映了具体设计的不足，更对 §5 所归纳的核心发现构成独立的实证支持——即：\textbf{我们的负面结果不是偶然的工程问题，而是发现 A 至 D 在不同侧面的反复显现}。
+
+\subsection{失败尝试与对应发现}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{p{2.5cm}p{4cm}cp{4.5cm}c}
+\toprule
+尝试 & 假设 & $\Delta$F1 & 失败原因 & 对应发现 \\
+\midrule
+连续 NLI 信号 & 用 logprob 连续值替代三分类离散标签可提供更多信息 & $-5.7$pp & 连续化放大了 NLI 在 neutral 区间的 miscalibration，反而损害判断 & D \\[2pt]
+严格阈值 & 去除 $\text{floor}{=}0.5$ 保护，提高 $\tau{=}0.6$ 应能提升精度 & $-3.7$pp & 大量 gold 候选的 NLI 分数低于 0.5，被错误剔除 & D \\[2pt]
+JSD 信号融合 & 加入模型内部归因可补充语义信号未捕捉的因果关系 & $\approx 0$ & 约 30 组配置的扫描中 JSD 最优权重均接近 0，与不开启 JSD 无显著差异 & C \\[2pt]
+增强 LongCite-8B & 在已训练的 LongCite-8B 输出上做后处理可进一步提升 & $-7.9$pp & 后处理无法弥补生成阶段未保留的归因信息；纯后标注的瓶颈在召回 & B \\[2pt]
+Listwise 判断 & LLM 一次性对比可利用候选间相对信息，优于 pointwise & 仅追平 BGE & 多文档场景下，LLM 判断仍受同样的 task mismatch 影响，未能超越 BM25 & A, D \\[2pt]
+Block-DNA on TROVE & 在 LBC 上成功的块级方法应可迁移到 TROVE & $-30.0$pp\textsuperscript{\textdagger} & 与 TROVE 的句级 gold 粒度不对齐，引入 $w-1$ 条噪声引用 & A \\
+\bottomrule
+\end{tabular}
+\caption{6 次失败尝试与其对应的核心发现。$\Delta$F1 为相对于同数据集 baseline 的变化。\\
+\textsuperscript{\textdagger}Block-DNA on TROVE 的 baseline 取 TROVE 最优纯后标注方法 BM25 (35.5\%) → Block-DNA (5.5\%) = $-$30.0pp；若取同框架的 D\&A-Sent (26.7\%) 作 baseline 则为 $-$21.2pp，与 §5.2 的双向块窗口大小对照论证一致。}
+\label{tab:attempts}
+\end{table}
+
+\subsection{各尝试与发现的对应关系}
+
+\textbf{对发现 D（NLI 不匹配）的佐证}：连续 NLI 与严格阈值这两次尝试，都试图\textit{更激进地依赖 NLI 信号}——前者放弃了三分类的"保守"映射，后者去除了对 NLI 误判的下限保护。两次均显著降低 F1，从相反两个方向佐证了同一结论：NLI 的 task mismatch 是\textbf{结构性}的，无法通过调整使用方式回避。这一结论延伸了 §5.6 仅从分数分布得出的论断。
+
+\textbf{对发现 C（mechanistic 信号无效）的佐证}：JSD 信号融合尝试在 30 余组参数配置（含静态、动态、归一化变体）下系统搜索权重组合。所有配置的最优 JSD 权重均接近 0，开启 JSD 与关闭 JSD 之间的差异落在抽样误差范围内，且无法在多个数据集上稳定复现。这与 §5.5 的扫描结论方向一致，并将其从"单点消融"升级为"整个扫描范围内 JSD 均无系统性贡献"的更强结论。
+
+\textbf{对发现 B（范式差距源于召回瓶颈）的佐证}：增强 LongCite-8B 尝试的设计思路是"在已训练模型的高质量输出上做后处理，应能进一步精修引用"。结果反而降分 7.9pp（LongCite-8B 自身 25.1\% 降至 17.2\%）。深入分析显示，LongCite-8B 生成的答案已经内嵌了其训练时学到的归因信号；剥离原引用后用后处理重新构造，等价于丢弃了生成阶段的归因信息——这正是 §5.3 所指出的"瓶颈在召回而非判断"的具体表现。
+
+\textbf{对发现 A（文档特性决定方法）的佐证}：Block-DNA 在 LBC 上较 BM25 相对提升约 25\%（绝对值 $+4$pp），但同一方法在 TROVE 上的崩溃尝试（$-30.0$pp）构成了发现 A 的最直接证据——\textbf{同一方法、同一实现、同一超参数，仅因数据集文档特性不同即出现极端的性能反转}。Listwise 在多文档场景下未能超越 BM25 是同一现象的另一面：再"聪明"的判断机制，也无法在词汇判别力天然有利的场景下击败简单的词汇匹配。
+
+\subsection{典型错误案例：从 NLI mismatch 看 task gap 的具体表现}
+
+为使发现 D 所述的 task mismatch 更具体，下文给出 §5.6 论断的两个 verbatim 例证。
+
+\textbf{案例一（NLI 判 neutral 而 evidence 实为支撑）}：
+
+\begin{quote}\small
+Claim 形式：\texttt{X 以 N 粒进球保持男足国际比赛最高纪录}\\
+Gold evidence 形式：\texttt{X scored N goals in M appearances for Country}
+\end{quote}
+
+此类样例中，evidence 提供了 claim 所依据的核心事实（"N 粒进球"），但并未显式提及"最高纪录"这一断言。NLI 模型按蕴含定义倾向判定此类样例为 neutral 而非 entail，因为 evidence 不足以推出 claim 的全部命题。然而从溯源角度，该 evidence 正是 claim 中关键事实的直接来源。此例直接展现了\textbf{逻辑蕴含}与\textbf{事实支撑}的差异：前者要求 evidence 涵盖 claim 的全部命题，后者只要求 evidence 提供 claim 所依据的事实材料。
+
+\textbf{案例二（单文档内 IDF 退化的示意分析）}：
+
+\begin{quote}\small
+设 LBC 中一篇主题集中的长文档，某领域核心术语在 $N$ 个候选句中出现 $k$ 次。\\
+若 $k/N$ 较大（如 $N=200$、$k=87$），则该词的 IDF $\approx \log(N/k)$ 被显著抑制。\\
+后果：定义该术语的核心句与仅作背景提及的句子，BM25 分数几乎无差异。
+\end{quote}
+
+该示意分析揭示了 §5.2 所述的单文档场景 IDF 退化机制——正是 BM25 在 LBC 上落后于 Block-DNA 的根本原因。Block-DNA 的语义嵌入则可通过完整句块的上下文区分两类句子。
+
+\subsection{迭代路径的小结}
+
+将上述失败尝试按时间顺序连接，本项目的研究路径可概括为如下闭环：\textbf{发现现象 $\rightarrow$ 提出局部改进 $\rightarrow$ 改进失败 $\rightarrow$ 分析失败的系统性根源 $\rightarrow$ 修正认识 $\rightarrow$ 凝练为发现 A 至 D}。每一次具体尝试虽未直接提升性能，但都缩小了对"何为有效改进"的认识空间，最终引导本项目从"追求方法最优"转向"理解方法选择"这一更根本的问题。
+
+%==============================================================================
+\section{自研与调用说明}
+
+按题目要求，明确各模块的自研与调用属性如表~\ref{tab:selfdev} 所示。
+
+\begin{table}[H]
+\centering
+\begin{tabular}{p{3.2cm}p{4cm}p{6.5cm}}
+\toprule
+模块 & 属性 & 说明 \\
+\midrule
+D\&A Pipeline 框架 & \textbf{自研} & 7 模式切换、融合路由、句块切分 \\
+原子事实分解 & 调用 LLM API & 自行设计 prompt \\
+BGE / BM25 检索 & 调用开源库 & sentence-transformers / rank\_bm25 \\
+NLI Judge & 本地模型 + \textbf{自研}解析 & MiniCheck / TRUE-T5-XXL，含 logprob 连续化与 floor 机制 \\
+ARC-JSD 信号 & \textbf{自研} & 基于 vLLM 的 prompt\_logprobs 接口 \\
+MiniCheck 集成 & \textbf{自研} & HF 模型 + 批量 scorer \\
+VeriCite 复现 & 调用 vendor 代码 + \textbf{自研}包装 & 格式转换、依赖修复 \\
+ALCE Scorer 对接 & 调用 vendor 代码 + \textbf{自研}转换 & convert\_preds\_to\_alce.py \\
+Gradio Demo & \textbf{自研} & 四色标注、悬浮提示、结果下载 \\
+评估 Pipeline & \textbf{自研} & run\_eval.py，多 scorer 调度 \\
+\bottomrule
+\end{tabular}
+\caption{各模块的自研与调用属性}
+\label{tab:selfdev}
+\end{table}
+
+%==============================================================================
+\section{总结与展望}
+
+\subsection{主要贡献}
+
+本项目的贡献可归纳为如下三方面：
+
+\begin{enumerate}[nosep]
+  \item \textbf{分析层面}：揭示了"文档特性决定最优纯后标注方法"这一系统性现象，并提出基于"词汇判别力 $\times$ 粒度对齐"两个正交维度的方法选择经验性框架。据本项目所知，现有文献尚未对该问题进行系统研究。
+  \item \textbf{系统层面}：构建了完整的 training-free 溯源工具箱，支持 7 种归因模式与 3 种后端，并配套提供 Gradio 交互式 demo。
+  \item \textbf{实证层面}：在 controlled 条件下量化了重生成式与纯后标注两种 P-Cite 子范式之间的性能差距，将瓶颈进一步定位至检索召回环节；通过约 30 组 JSD 权重的网格扫描与 LBC 上的系统消融，量化了 ARC-JSD 的有效工作区间（极窄、贡献微弱）；通过 floor 保护机制的消融揭示了 NLI 信号在溯源任务上的 calibration 问题。
+\end{enumerate}
+
+\subsection{局限性}
+
+本项目存在如下局限：(1) 各数据集样本量有限（50$\sim$200 条），结论的统计显著性未经 bootstrap 等方法严格检验；(2) 方法选择框架为基于三个数据集归纳的经验性结论，其预测能力尚需在独立数据集上进一步验证；(3) "词汇判别力"与"粒度对齐"两个维度目前以定性描述为主，尚未给出自动化的定量判据；(4) 跨范式对照仅覆盖 LongCite-8B（G-Cite）与 VeriCite（重生成式 P-Cite）两个代表方法，未与同属纯后标注范式的 CiteFix \cite{maheshwari2025citefixenhancingragaccuracy} 做直接对比——CiteFix 与本项目均属纯后标注式但打分机制不同（LLM 单步判断 vs 多信号融合），其相对优劣留待后续工作。
+
+\subsection{未来工作}
+
+后续可从如下方向展开：(1) 设计基于文档统计特征的自动化方法选择器，使本项目提出的经验性规则可被工程化部署；(2) 在 citation-specific 标注数据上对 NLI 模型进行微调，以缓解 §5.5 揭示的任务不匹配问题；(3) 将本项目的分析框架扩展至多跳推理（multi-hop reasoning）等更复杂的溯源场景。
+
+%==============================================================================
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

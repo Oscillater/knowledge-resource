@@ -1,6 +1,6 @@
 """Run evaluation on a predictions JSONL.
 
-Two scorers:
+Three scorers:
 
   * `prf`        — set-based citation P/R/F1 (legacy; needs `--gold` Sample JSONL
                    with `gold_citations`, plus `Prediction.predicted_citations`).
@@ -8,6 +8,9 @@ Two scorers:
   * `llm-judge`  — official LongBench-Cite GPT-graded scorer. Predictions must
                    be in the official format (`statements: [{statement, citation:
                    [{cite, ...}]}]`). Self-contained — no `--gold` needed.
+  * `minicheck`  — local MiniCheck-FlanT5-Large fact-verifier (770M, fits 4090).
+                   Same input/output schema as `llm-judge`. No API. Strict by
+                   default for uncited statements; tune via `--uncited-strategy`.
 
 Usage:
     # legacy fixture path
@@ -16,8 +19,13 @@ Usage:
         --gold        tests/fixtures/dummy_gold.jsonl \\
         --level atom --out results/dummy.json
 
-    # LongBench-Cite path
+    # LongBench-Cite (GPT-4o judge, API)
     uv run python scripts/run_eval.py --scorer llm-judge \\
+        --predictions results/lbc.preds.jsonl \\
+        --out         results/lbc.score.json
+
+    # LongBench-Cite (local MiniCheck judge, no API)
+    uv run python scripts/run_eval.py --scorer minicheck \\
         --predictions results/lbc.preds.jsonl \\
         --out         results/lbc.score.json
 """
@@ -98,6 +106,11 @@ def _run_prf(args, preds, gold):
     if args.with_relation and args.level != "atom":
         metrics["trove"] = citation_prf_with_relation(preds, gold)
 
+    # WiCE max-over-equivalent-gold-groups scorer.
+    if args.with_wice and args.level != "atom":
+        from src.eval.wice_scorer import score_wice
+        metrics["wice"] = score_wice(preds, gold)
+
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -173,13 +186,84 @@ def _run_llm_judge(args, preds):
     print(f"\n[ok] metrics → {out_path}")
 
 
+def _run_minicheck(args, preds):
+    """MiniCheck-FlanT5-Large local fact-verifier (no API)."""
+    from src.eval.llm_judge import aggregate_by_dataset
+    from src.eval.minicheck_judge import MiniCheckScorer, score_longbench_cite
+
+    # Single scorer instance reused across all preds (model loaded once).
+    scorer = MiniCheckScorer(
+        model_name=args.judge_model or MiniCheckScorer.MODEL_NAME,
+        batch_size=args.minicheck_batch_size,
+    )
+
+    per_sample: list[dict] = []
+    for pred in preds:
+        per_sample.append(
+            score_longbench_cite(
+                pred,
+                scorer=scorer,
+                support_thresholds=(args.minicheck_high, args.minicheck_low),
+                uncited_strategy=args.uncited_strategy,
+            )
+        )
+
+    agg = aggregate_by_dataset(per_sample)
+    metrics = {
+        "scorer": "minicheck",
+        "judge_model": scorer.model_name,
+        "uncited_strategy": args.uncited_strategy,
+        "support_thresholds": [args.minicheck_high, args.minicheck_low],
+        **agg,
+        "per_sample": per_sample,
+    }
+
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(
+        json.dumps(
+            {k: v for k, v in metrics.items() if k != "per_sample"},
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    print(f"\n[ok] metrics → {out_path}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--predictions", required=True)
     p.add_argument("--gold", default=None, help="Sample JSONL (required for --scorer prf)")
-    p.add_argument("--scorer", choices=["prf", "llm-judge"], default="llm-judge")
+    p.add_argument("--scorer", choices=["prf", "llm-judge", "minicheck"], default="llm-judge")
     p.add_argument("--level", choices=["sentence", "atom"], default="sentence")
     p.add_argument("--judge-model", default=None, help="judge LLM (default: env JUDGE_MODEL)")
+    p.add_argument(
+        "--uncited-strategy",
+        choices=["strict", "lenient", "skip"],
+        default="strict",
+        help="(minicheck) how to score statements with no cite. strict=missing(0); "
+        "lenient=ok(1); skip=drop from denominator",
+    )
+    p.add_argument(
+        "--minicheck-high",
+        type=float,
+        default=0.85,
+        help="(minicheck) P(supported) >= high → fully supported (recall=1.0)",
+    )
+    p.add_argument(
+        "--minicheck-low",
+        type=float,
+        default=0.5,
+        help="(minicheck) P(supported) >= low → partially supported (recall=0.5)",
+    )
+    p.add_argument(
+        "--minicheck-batch-size",
+        type=int,
+        default=16,
+        help="(minicheck) batch size for fact-verifier forward pass",
+    )
     p.add_argument(
         "--bucket-key",
         default="difficulty",
@@ -201,6 +285,11 @@ def main() -> None:
         action="store_true",
         help="(prf, sentence level) also compute TROVE-style 13-metric Track+Relation scores",
     )
+    p.add_argument(
+        "--with-wice",
+        action="store_true",
+        help="(prf, sentence level) also compute WiCE-style max-over-equivalent-gold-groups F1",
+    )
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -211,6 +300,8 @@ def main() -> None:
             raise SystemExit("--gold is required for --scorer prf")
         gold: list[Sample] = load_jsonl(args.gold, Sample)  # type: ignore[assignment]
         _run_prf(args, preds, gold)
+    elif args.scorer == "minicheck":
+        _run_minicheck(args, preds)
     else:
         _run_llm_judge(args, preds)
 

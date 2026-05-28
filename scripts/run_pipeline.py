@@ -9,7 +9,7 @@ Pair with `scripts/run_eval.py` for metrics.
 Usage::
 
     uv run python scripts/run_pipeline.py \
-        --samples data/paraphrase_testset/mock.jsonl \
+        --samples data/longbench_cite/lbc_chat_full50.jsonl \
         --backend mock --limit 10 \
         --out results/mock_dryrun_predictions.jsonl
 """
@@ -32,18 +32,25 @@ def main() -> int:
     p.add_argument("--backend", choices=("mock", "api", "local_gpu"), default="mock")
     p.add_argument(
         "--mode",
-        choices=("lac_s", "dna", "post_lcs", "bm25", "bge"),
+        choices=("lac_s", "dna", "post_lcs", "bm25", "bge", "block_dna", "block_listwise"),
         default="lac_s",
         help="lac_s = official one-pass baseline; dna = atom + signal-fusion refinement; "
         "post_lcs = D&A without decomposition (statement-level NLI selection, paper baseline); "
         "bm25 = sim-only top-K via BM25 (no NLI, no decompose); "
-        "bge = sim-only top-K via BGE embeddings",
+        "bge = sim-only top-K via BGE embeddings; "
+        "block_dna = D&A with sliding-window block candidates (LBC failure-mode fix)",
     )
     p.add_argument("--top-k", type=int, default=5)
     p.add_argument("--decision-threshold", type=float, default=0.5,
                    help="Min fusion score for a cite to pass (default 0.5; was 0.3 before forced-top-3 fix)")
     p.add_argument("--max-cites-per-statement", type=int, default=2,
                    help="Max cites D&A emits per statement (default 2; was 3 before)")
+    p.add_argument("--topk-per-atom", type=int, default=10,
+                   help="BGE pre-filter top-K per atom (default 10; raise to 50 for high-recall scenarios like WiCE)")
+    p.add_argument("--block-window", type=int, default=5,
+                   help="(block_dna mode) sliding-window size in sentences per block")
+    p.add_argument("--block-overlap", type=int, default=2,
+                   help="(block_dna mode) overlap between adjacent blocks")
     p.add_argument(
         "--generator-name",
         choices=("qwen_vllm", "longcite"),
@@ -114,6 +121,9 @@ def main() -> int:
         top_k=args.top_k,
         decision_threshold=args.decision_threshold,
         max_cites_per_statement=args.max_cites_per_statement,
+        topk_per_atom=args.topk_per_atom,
+        block_window=args.block_window,
+        block_overlap=args.block_overlap,
         debug_log=debug_log,
     )
 

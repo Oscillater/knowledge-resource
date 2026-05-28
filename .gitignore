@@ -36,9 +36,15 @@ data/paraphrase_testset/*.jsonl
 data/paraphrase_v2/
 # 第三方论文（arxiv latex 源码，可重下，不入库）
 data/papers/
-# 第三方 benchmark 数据（TROVE / WiCE 等，从 github/Drive 下载，可重下）
+papers/
+.litcache/
+tmp_lit/
+vendor/
+# 第三方 benchmark 数据（TROVE / WiCE / ALCE 等，可重下）
 data/trove/
 data/wice/
+data/asqa/
+data/ALCE-data.tar
 data/*.zip
 # 所有 results 都不入库（含子目录、.gitkeep）
 results/
@@ -73,3 +79,33 @@ logs/
 
 TODO.md
 ENV.md
+HANDOFF.md
+
+# Dev process docs（本地保留，不入库）
+plan.md
+实习题目.md
+实习题目*.docx
+*.docx
+.claude/
+
+# Build artifacts
+report.zip
+
+# Dev exploration scripts（本地保留，不入库）
+scripts/_*.sh
+scripts/_*.py
+scripts/analyze_trove_*.py
+scripts/check_paraphrase_*.py
+scripts/debug_*.py
+scripts/dump_*.py
+scripts/refuse_*.py
+scripts/rescore_*.sh
+scripts/rescore_block_grid.py
+scripts/run_post_rcs.py
+scripts/export_to_trove_format.py
+scripts/trove_grid_AC*.sh
+
+# Paraphrase 主线已抛弃（本地保留）
+src/data/paraphrase_*.py
+tests/test_paraphrase_*.py
+data/paraphrase_testset/

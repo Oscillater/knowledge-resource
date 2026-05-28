@@ -12,8 +12,8 @@ ARC-JSD (Li et al. 2025, arXiv:2505.16415) algorithm:
     "Q + atom" with only first-token logprobs — that signal was near-noise.
 
 Inputs:
-    --debug    results/paraphraseN_dna.debug.jsonl
-    --testset  data/paraphrase_v2/lbc_paraphrase_45.jsonl  (provides Q + sentence chunks)
+    --debug    results/<run>.debug.jsonl
+    --testset  data/longbench_cite/lbc_chat_full50.jsonl  (provides Q + sentence chunks)
     --out      JSD jsonl output
 
 Resumable: skips pairs already in `--out`. Pass `--no-resume` to overwrite.
@@ -21,9 +21,9 @@ Resumable: skips pairs already in `--out`. Pass `--no-resume` to overwrite.
 Usage on server:
     set -a && source .env.local && set +a
     CUDA_VISIBLE_DEVICES=1 uv run --no-sync python scripts/dump_jsd.py \\
-        --debug results/paraphrase45_dna.debug.jsonl \\
-        --testset data/paraphrase_v2/lbc_paraphrase_45.jsonl \\
-        --out results/paraphrase45_dna.jsd.jsonl \\
+        --debug results/<run>.debug.jsonl \\
+        --testset data/longbench_cite/lbc_chat_full50.jsonl \\
+        --out results/<run>.jsd.jsonl \\
         --batch 32 --max-model-len 4096
 """
 

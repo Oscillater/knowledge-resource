@@ -25,7 +25,7 @@ class QwenVLLMGenerator(Generator):
     def __init__(
         self,
         model_path: str | None = None,
-        max_model_len: int = 8192,
+        max_model_len: int = 131072,
         gpu_memory_utilization: float = 0.85,
         temperature: float = 1.0,
         max_tokens: int = 1024,
