@@ -1,0 +1,59 @@
+{
+  "scorer": "trove_official",
+  "n_preds": 50,
+  "n_gold": 50,
+  "n_rows_scored": 50,
+  "trove_official": {
+    "macro_track_p": 0.2569444444444445,
+    "macro_track_r": 0.45939980158730154,
+    "macro_track_f1": 0.3295628531969979,
+    "macro_relation_p": 0.12152777777777778,
+    "macro_relation_r": 0.1625248015873016,
+    "macro_relation_f1": 0.13906776002405968,
+    "micro_track_p": 0.2569444444444445,
+    "micro_track_r": 0.45939980158730154,
+    "micro_track_f1": 0.3295628531969979,
+    "micro_relation_p": 0.12152777777777778,
+    "micro_relation_r": 0.1625248015873016,
+    "micro_relation_f1": 0.13906776002405968,
+    "avg_f1": 0.2343153066105288
+  },
+  "trove_official_info": {
+    "n_samples": 48,
+    "n_skipped_ground_zero": 0,
+    "stdout": "25.69,45.94,32.96,12.15,16.25,13.91,25.69,45.94,32.96,12.15,16.25,13.91,23.43,"
+  },
+  "legacy_prf": {
+    "macro_track_p": 0.26000000000000006,
+    "macro_track_r": 0.4585238095238095,
+    "macro_relation_p": 0.12666666666666665,
+    "macro_relation_r": 0.16352380952380954,
+    "micro_track_p": 0.26,
+    "micro_track_r": 0.32231404958677684,
+    "micro_relation_p": 0.12666666666666668,
+    "micro_relation_r": 0.15702479338842976,
+    "macro_track_f1": 0.33183643713963823,
+    "macro_relation_f1": 0.14275462203260036,
+    "micro_track_f1": 0.2878228782287823,
+    "micro_relation_f1": 0.14022140221402213,
+    "avg_f1": 0.22565883490376074,
+    "n_samples": 50,
+    "confusion_matrix": {
+      "quotation": {
+        "quotation": 1,
+        "compression": 14,
+        "inference": 0
+      },
+      "compression": {
+        "quotation": 0,
+        "compression": 18,
+        "inference": 0
+      },
+      "inference": {
+        "quotation": 2,
+        "compression": 4,
+        "inference": 0
+      }
+    }
+  }
+}

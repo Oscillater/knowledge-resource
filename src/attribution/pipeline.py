@@ -182,14 +182,14 @@ class Pipeline:
 
         sents_raw = text_split_by_punctuation(context, return_dict=True)
 
-        # TROVE samples ship sentence-level chunks already, each carrying a
-        # stable `trove::<doc>-<sent>` chunk_id. Bypass punctuation splitting
+        # TROVE / WiCE samples ship sentence-level chunks already, each carrying
+        # a stable `<dataset>::sent::<idx>` chunk_id. Bypass punctuation splitting
         # (chunks are pre-split; concatenating loses chunk boundaries) and use
         # the input chunks directly. Also build a c_idx → chunk_id map so
         # `predicted_citations` round-trips to the gold key format. Other
         # datasets fall back to synthetic `sent::N`.
         chunk_id_by_cidx: dict[int, str] = {}
-        if str(sample.meta.get("dataset", "")) == "trove" and sample.docs:
+        if str(sample.meta.get("dataset", "")) in ("trove", "wice") and sample.docs:
             flat_chunks = [ch for d in sample.docs for ch in d.chunks]
             if flat_chunks:
                 sents_raw = []

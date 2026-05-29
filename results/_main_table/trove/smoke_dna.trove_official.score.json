@@ -1,0 +1,10 @@
+{
+  "scorer": "trove_official",
+  "n_preds": 1,
+  "n_gold": 50,
+  "n_rows_scored": 0,
+  "trove_official": {},
+  "trove_official_info": {
+    "n_skipped_ground_zero": 0
+  }
+}

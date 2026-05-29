@@ -1,0 +1,11 @@
+{
+    "length": 42.665,
+    "str_em": 35.15833333333333,
+    "str_hit": 12.0,
+    "citation_rec": 74.39285714285714,
+    "citation_prec": 66.22440476190476,
+    "source": "ALCE TRUE-T5XXL scorer",
+    "n": 200,
+    "model": "Qwen2.5-7B-Instruct-AWQ",
+    "method": "VeriCite (vendor reproduction)"
+}

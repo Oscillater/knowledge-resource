@@ -1,0 +1,108 @@
+{
+  "scorer": "llm-judge",
+  "judge_model": null,
+  "scores": {
+    "longbench-chat": {
+      "n": 9.0,
+      "citation_recall": 0.5496212121212122,
+      "citation_precision": 0.4052454368243842,
+      "citation_f1": 0.44309492821204727
+    }
+  },
+  "avg_citation_recall": 0.5496212121212122,
+  "avg_citation_precision": 0.4052454368243842,
+  "avg_citation_f1": 0.44309492821204727,
+  "n_total": 9,
+  "per_sample": [
+    {
+      "sample_id": "longbench-chat::0",
+      "idx": 0,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.8333333333333334,
+      "citation_precision": 0.6,
+      "citation_f1": 0.6976744186046512,
+      "n_statements": 6,
+      "n_pairs": 10
+    },
+    {
+      "sample_id": "longbench-chat::1",
+      "idx": 1,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.16666666666666666,
+      "citation_precision": 0.09090909090909091,
+      "citation_f1": 0.11764705882352942,
+      "n_statements": 6,
+      "n_pairs": 11
+    },
+    {
+      "sample_id": "longbench-chat::2",
+      "idx": 2,
+      "dataset": "longbench-chat",
+      "citation_recall": 1.0,
+      "citation_precision": 0.5,
+      "citation_f1": 0.6666666666666666,
+      "n_statements": 1,
+      "n_pairs": 2
+    },
+    {
+      "sample_id": "longbench-chat::3",
+      "idx": 3,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.625,
+      "citation_precision": 0.5,
+      "citation_f1": 0.5555555555555556,
+      "n_statements": 4,
+      "n_pairs": 8
+    },
+    {
+      "sample_id": "longbench-chat::4",
+      "idx": 4,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.35,
+      "citation_precision": 0.3684210526315789,
+      "citation_f1": 0.358974358974359,
+      "n_statements": 10,
+      "n_pairs": 19
+    },
+    {
+      "sample_id": "longbench-chat::5",
+      "idx": 5,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.5625,
+      "citation_precision": 0.75,
+      "citation_f1": 0.6428571428571429,
+      "n_statements": 8,
+      "n_pairs": 16
+    },
+    {
+      "sample_id": "longbench-chat::7",
+      "idx": 7,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.4090909090909091,
+      "citation_precision": 0.45454545454545453,
+      "citation_f1": 0.430622009569378,
+      "n_statements": 11,
+      "n_pairs": 22
+    },
+    {
+      "sample_id": "longbench-chat::8",
+      "idx": 8,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.5,
+      "citation_precision": 0.3,
+      "citation_f1": 0.37499999999999994,
+      "n_statements": 5,
+      "n_pairs": 10
+    },
+    {
+      "sample_id": "longbench-chat::9",
+      "idx": 9,
+      "dataset": "longbench-chat",
+      "citation_recall": 0.5,
+      "citation_precision": 0.08333333333333333,
+      "citation_f1": 0.14285714285714285,
+      "n_statements": 6,
+      "n_pairs": 12
+    }
+  ]
+}

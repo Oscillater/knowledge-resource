@@ -1,0 +1,80 @@
+{
+  "scorer": "prf",
+  "level": "sentence",
+  "bucket_key": "difficulty",
+  "citation": {
+    "precision": 0.6666666666666666,
+    "recall": 1.0,
+    "f1": 0.8,
+    "n_samples": 1,
+    "corpus_micro": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8,
+      "n_samples": 1,
+      "tp": 2,
+      "fp": 1,
+      "fn": 0
+    },
+    "sample_macro": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8,
+      "n_samples": 1
+    },
+    "by_bucket": {
+      "trove": {
+        "precision": 0.6666666666666666,
+        "recall": 1.0,
+        "f1": 0.8,
+        "n_samples": 1
+      }
+    }
+  },
+  "trust_classification": {
+    "accuracy": 0.0,
+    "n": 1.0
+  },
+  "per_sample": [
+    {
+      "sample_id": "smoke-1",
+      "bucket": "trove",
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8
+    }
+  ],
+  "trove": {
+    "macro_track_p": 0.6666666666666666,
+    "macro_track_r": 1.0,
+    "macro_relation_p": 0.0,
+    "macro_relation_r": 0.0,
+    "micro_track_p": 0.6666666666666666,
+    "micro_track_r": 1.0,
+    "micro_relation_p": 0.0,
+    "micro_relation_r": 0.0,
+    "macro_track_f1": 0.8,
+    "macro_relation_f1": 0.0,
+    "micro_track_f1": 0.8,
+    "micro_relation_f1": 0.0,
+    "avg_f1": 0.4,
+    "n_samples": 1,
+    "confusion_matrix": {
+      "quotation": {
+        "quotation": 0,
+        "compression": 2,
+        "inference": 0
+      },
+      "compression": {
+        "quotation": 0,
+        "compression": 0,
+        "inference": 0
+      },
+      "inference": {
+        "quotation": 0,
+        "compression": 0,
+        "inference": 0
+      }
+    }
+  }
+}

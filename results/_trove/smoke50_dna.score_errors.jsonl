@@ -1,0 +1,5 @@
+{"sample_id": "4ece65094f5966163ea99468657a520941af3279f608fdb0", "predicted": ["trove::0-128", "trove::0-509", "trove::3-15"], "gold": ["trove::3-15"], "missing": [], "spurious": ["trove::0-128", "trove::0-509"]}
+{"sample_id": "585e359bf509666e59bb762820a1383b173c128af9945aec", "predicted": ["trove::0-11", "trove::1-10", "trove::2-0"], "gold": ["trove::2-160"], "missing": ["trove::2-160"], "spurious": ["trove::0-11", "trove::1-10", "trove::2-0"]}
+{"sample_id": "86a657d0330ec4cd8a81c74c1ad8e0c1ab6cab7c1d321292", "predicted": ["trove::0-121", "trove::0-36", "trove::0-41"], "gold": ["trove::0-41"], "missing": [], "spurious": ["trove::0-121", "trove::0-36"]}
+{"sample_id": "ddc72d28a1a4b317307130a46e60fb1d482edb9790b9e742", "predicted": ["trove::0-202", "trove::0-207", "trove::0-213"], "gold": ["trove::0-203", "trove::0-207", "trove::0-58", "trove::0-9"], "missing": ["trove::0-203", "trove::0-58", "trove::0-9"], "spurious": ["trove::0-202", "trove::0-213"]}
+{"sample_id": "74fdfb7a4a43254b997018ef2e33371cf09558f5e8ab5853", "predicted": ["trove::2-27", "trove::3-25"], "gold": ["trove::2-27"], "missing": [], "spurious": ["trove::3-25"]}

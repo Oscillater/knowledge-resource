@@ -1,0 +1,108 @@
+{
+  "scorer": "prf",
+  "level": "sentence",
+  "bucket_key": "difficulty",
+  "citation": {
+    "precision": 0.2857142857142857,
+    "recall": 0.5,
+    "f1": 0.36363636363636365,
+    "n_samples": 5,
+    "corpus_micro": {
+      "precision": 0.2857142857142857,
+      "recall": 0.5,
+      "f1": 0.36363636363636365,
+      "n_samples": 5,
+      "tp": 4,
+      "fp": 10,
+      "fn": 4
+    },
+    "sample_macro": {
+      "precision": 0.3,
+      "recall": 0.65,
+      "f1": 0.39047619047619053,
+      "n_samples": 5
+    },
+    "by_bucket": {
+      "trove": {
+        "precision": 0.3,
+        "recall": 0.65,
+        "f1": 0.39047619047619053,
+        "n_samples": 5
+      }
+    }
+  },
+  "trust_classification": {
+    "accuracy": 0.2,
+    "n": 5.0
+  },
+  "per_sample": [
+    {
+      "sample_id": "4ece65094f5966163ea99468657a520941af3279f608fdb0",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "585e359bf509666e59bb762820a1383b173c128af9945aec",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "86a657d0330ec4cd8a81c74c1ad8e0c1ab6cab7c1d321292",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "ddc72d28a1a4b317307130a46e60fb1d482edb9790b9e742",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.25,
+      "f1": 0.28571428571428575
+    },
+    {
+      "sample_id": "74fdfb7a4a43254b997018ef2e33371cf09558f5e8ab5853",
+      "bucket": "trove",
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6666666666666666
+    }
+  ],
+  "trove": {
+    "macro_track_p": 0.3,
+    "macro_track_r": 0.65,
+    "macro_relation_p": 0.2333333333333333,
+    "macro_relation_r": 0.45,
+    "micro_track_p": 0.2857142857142857,
+    "micro_track_r": 0.5,
+    "micro_relation_p": 0.21428571428571427,
+    "micro_relation_r": 0.375,
+    "macro_track_f1": 0.41052631578947374,
+    "macro_relation_f1": 0.3073170731707317,
+    "micro_track_f1": 0.36363636363636365,
+    "micro_relation_f1": 0.2727272727272727,
+    "avg_f1": 0.3385517563309604,
+    "n_samples": 5,
+    "confusion_matrix": {
+      "quotation": {
+        "quotation": 2,
+        "compression": 1,
+        "inference": 0
+      },
+      "compression": {
+        "quotation": 0,
+        "compression": 1,
+        "inference": 0
+      },
+      "inference": {
+        "quotation": 0,
+        "compression": 0,
+        "inference": 0
+      }
+    }
+  }
+}

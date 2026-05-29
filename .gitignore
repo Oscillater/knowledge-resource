@@ -46,8 +46,39 @@ data/wice/
 data/asqa/
 data/ALCE-data.tar
 data/*.zip
-# 所有 results 都不入库（含子目录、.gitkeep）
-results/
+# 所有 results 默认不入库；通过下方 !whitelist 只放出 report / reproduce 脚本 / demo 引用的子集
+results/*
+results/_block/*
+results/_block/tune/*
+results/_block/tune/sweep3/*
+results/_block/tune/sweep4/*
+
+# Whitelisted KEEP set
+!results/_main_table/
+!results/_main_table/**
+!results/_main_table_runs/
+!results/_main_table_runs/**
+!results/_trove/
+!results/_trove/**
+!results/_comparison/
+!results/_comparison/**
+!results/_fix/
+!results/_fix/**
+!results/_wice/
+!results/_wice/**
+!results/_ablation/
+!results/_ablation/**
+!results/_block/
+!results/_block/lbc10_block.preds.jsonl
+!results/_block/tune/
+!results/_block/tune/sweep3/
+!results/_block/tune/sweep3/*.score.json
+!results/_block/tune/sweep3/no_jsd_baseline_55.preds.jsonl
+!results/_block/tune/sweep4/
+!results/_block/tune/sweep4/*.score.json
+!results/lbc_chat_longcite8b_50.preds.jsonl
+!results/yunwu1120_lacs_50.preds.jsonl
+!results/yunwu1120_postlcs_reuse_50.preds.jsonl
 *.csv.gz
 
 # Secrets
@@ -88,8 +119,16 @@ plan.md
 *.docx
 .claude/
 
+ppt/
+report/
+figures/
+
+# Demo cache（1.4 MB pre-rendered demo results; regenerate via scripts/build_demo_cache.py）
+src/demo/cache/
+
 # Build artifacts
 report.zip
+ppt.zip
 
 # Dev exploration scripts（本地保留，不入库）
 scripts/_*.sh
@@ -109,3 +148,4 @@ scripts/trove_grid_AC*.sh
 src/data/paraphrase_*.py
 tests/test_paraphrase_*.py
 data/paraphrase_testset/
+*.errors.jsonl

@@ -9,8 +9,7 @@ from a hash of the strings, then computes JSD over them. Purpose: freeze the
 contract (returns ∈ [0, 1]) and let pipeline / fusion tests run end-to-end.
 """
 
-# TODO(server): replace with hook + occlusion forward over real model logits.
-# See Phase S2 in TODO.md.
+# Mock implementation for unit tests; the real GPU/vLLM JSD is in jsd_vllm.py.
 
 from __future__ import annotations
 

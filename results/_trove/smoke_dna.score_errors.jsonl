@@ -1,0 +1,1 @@
+{"sample_id": "smoke-1", "predicted": ["trove::0-0", "trove::0-1", "trove::0-2"], "gold": ["trove::0-0", "trove::0-2"], "missing": [], "spurious": ["trove::0-1"]}

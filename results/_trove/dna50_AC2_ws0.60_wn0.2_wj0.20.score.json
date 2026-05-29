@@ -1,0 +1,423 @@
+{
+  "scorer": "prf",
+  "level": "sentence",
+  "bucket_key": "difficulty",
+  "citation": {
+    "precision": 0.21875,
+    "recall": 0.2892561983471074,
+    "f1": 0.2491103202846975,
+    "n_samples": 50,
+    "corpus_micro": {
+      "precision": 0.21875,
+      "recall": 0.2892561983471074,
+      "f1": 0.2491103202846975,
+      "n_samples": 50,
+      "tp": 35,
+      "fp": 125,
+      "fn": 86
+    },
+    "sample_macro": {
+      "precision": 0.2280000000000001,
+      "recall": 0.42185714285714276,
+      "f1": 0.26647619047619053,
+      "n_samples": 50
+    },
+    "by_bucket": {
+      "trove": {
+        "precision": 0.2280000000000001,
+        "recall": 0.42185714285714276,
+        "f1": 0.26647619047619053,
+        "n_samples": 50
+      }
+    }
+  },
+  "trust_classification": {
+    "accuracy": 0.44,
+    "n": 50.0
+  },
+  "per_sample": [
+    {
+      "sample_id": "4ece65094f5966163ea99468657a520941af3279f608fdb0",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "585e359bf509666e59bb762820a1383b173c128af9945aec",
+      "bucket": "trove",
+      "precision": 0.2,
+      "recall": 1.0,
+      "f1": 0.33333333333333337
+    },
+    {
+      "sample_id": "86a657d0330ec4cd8a81c74c1ad8e0c1ab6cab7c1d321292",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "ddc72d28a1a4b317307130a46e60fb1d482edb9790b9e742",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "74fdfb7a4a43254b997018ef2e33371cf09558f5e8ab5853",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "72b99d02c7eafbddc5b5923124537e49fd359ba557d3ae22",
+      "bucket": "trove",
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8
+    },
+    {
+      "sample_id": "34a7c94a11115d983402087b3ac74dbd269616cfa1e193e3",
+      "bucket": "trove",
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8
+    },
+    {
+      "sample_id": "0aaaec0e1427468641b57b47d9e86733e878fa1b3f5bde56",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.2,
+      "f1": 0.25
+    },
+    {
+      "sample_id": "6c92d02a0f3d8f3d32f6e4fb81c4ec2f86971626af26ad80",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.5,
+      "f1": 0.4
+    },
+    {
+      "sample_id": "8df98281be571d77d1b26cfe285fdc4072e43607dd793980",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.25,
+      "f1": 0.28571428571428575
+    },
+    {
+      "sample_id": "21b08f30f8fd7c008ae5a60213e0346161c2f28cc1ae5b7e",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.5,
+      "f1": 0.4
+    },
+    {
+      "sample_id": "9086b2ec6e1781a140d5062644f111e70fd4b738427c2250",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "52c18fcac6f70755770f9bd45f030388a448a9ad0f9b64be",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "fc603a82fb649d5fecb6cd02cb312c6b3277d0af67fec812",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "8be9961b3148717dd324148abf0ab947fb11adb0b9ca3fc6",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "0e0a0eea7931b12a54f968dec16970d291a10c0ee9699920",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "63bfe4332c2b9854797561b506336d4a5f5b878b005b6b0b",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "5708feab96b741f84e0dba83cac3823b2215724702382865",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "174556232f2d7bf5ab477491480b96a74d365e7497069e2a",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "89497b26904c039c466d51f9ad9694fb5ffcd1eb31f1d4c3",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "ed4cf9cae692b961a7266646aafefec8f83ffa09c62c5887",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "c3a37a8ef0d4a05484b055ff9613a1fd7c979ffa6a4f60ee",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "763f10fd22d7aa6a6b7f8342783ce138fcdd00fbbf05b91e",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "4b5569781c8b5ee5eb269a2146d94d32c9546088c727a6dd",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "1c449ce36cc85ff8d217a13b0d2762600b6bd40382f769d0",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "f7a80199602fd125d0170e159ef8cf03b2850f0261096690",
+      "bucket": "trove",
+      "precision": 0.6666666666666666,
+      "recall": 0.6666666666666666,
+      "f1": 0.6666666666666666
+    },
+    {
+      "sample_id": "4517ed026801bdf0e67ebb2bff8db4fdd8c8a690df81ac8b",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "9494bf2773cc946e44742eda07c8a2b3",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "cef812f3c41935467814666961515098228f2ad4cc16f9b1",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "fbe04e6aaec586d01aedd000f6f486a4911178c96439972f",
+      "bucket": "trove",
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8
+    },
+    {
+      "sample_id": "780de001e250947c102e770515de8b924ff9ee35597b7533",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "3b8b3100ed423724ea490fa7333dbd71cfcb64aee300d959",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.5,
+      "f1": 0.4
+    },
+    {
+      "sample_id": "8d81e972c4b7b8b46086d8e4b71001781506aeb0578c8e68",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "d9e8583477ebf870fb0c379dc3a75b798a92e5ee882dd93d",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "ff3706cd43d8912cb61743c359e10bcec4a3e62b6436aeb7",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "45c9d84fac2d35cc13b5a0b6716a3d1a9a5ccff921c4dd6a",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "a9297f2eab1e5d41164060ae1a31594cb46223eae4072136",
+      "bucket": "trove",
+      "precision": 0.6666666666666666,
+      "recall": 0.5,
+      "f1": 0.5714285714285715
+    },
+    {
+      "sample_id": "c98264a0d737c7b6fa05c849dbf6478898edb999de893025",
+      "bucket": "trove",
+      "precision": 1.0,
+      "recall": 0.14285714285714285,
+      "f1": 0.25
+    },
+    {
+      "sample_id": "585e359bf509666e59bb762820a1383b173c128af9945aec",
+      "bucket": "trove",
+      "precision": 0.2,
+      "recall": 1.0,
+      "f1": 0.33333333333333337
+    },
+    {
+      "sample_id": "7ef8ae291a20f75f948322f978297ed50d37d60cfbd9aef4",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "682752793b2c600521dae3843ce722f869f7d1bc98684944",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "8ea6dbec3f301d7d0fc538441e0a776832f777a928c44666",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.3333333333333333,
+      "f1": 0.3333333333333333
+    },
+    {
+      "sample_id": "c0397164ffe22014a21e40af053ca9703cdc78677d20472d",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "6c7741bd6cb0b2ea58e8095c9df3d6666b0637df534bbeba",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.5,
+      "f1": 0.4
+    },
+    {
+      "sample_id": "9494bf2773cc946e44742eda07c8a2b3",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "3d608ebdc29dfca9428ab6f4df0e049cb43f45d02eed8ffb",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "5a4359431d2bc605786270d1b27b3f58cd7c886e33b1e6ab",
+      "bucket": "trove",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    {
+      "sample_id": "2c5fa3aaf2cd3b0ecdfa08c040b2f61b55a99a76cf3e1c5b",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.5,
+      "f1": 0.4
+    },
+    {
+      "sample_id": "490f14d293ac1c261a07bd50aeac2e86a9e76c726d7883a2",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 1.0,
+      "f1": 0.5
+    },
+    {
+      "sample_id": "991da5da949c52e8ee10d884e5816ef058c4a5acca503efe",
+      "bucket": "trove",
+      "precision": 0.3333333333333333,
+      "recall": 0.5,
+      "f1": 0.4
+    }
+  ],
+  "trove": {
+    "macro_track_p": 0.2280000000000001,
+    "macro_track_r": 0.42185714285714276,
+    "macro_relation_p": 0.11999999999999998,
+    "macro_relation_r": 0.23923809523809525,
+    "micro_track_p": 0.21875,
+    "micro_track_r": 0.2892561983471074,
+    "micro_relation_p": 0.1125,
+    "micro_relation_r": 0.1487603305785124,
+    "macro_track_f1": 0.2960140690261596,
+    "macro_relation_f1": 0.15983032873807,
+    "micro_track_f1": 0.2491103202846975,
+    "micro_relation_f1": 0.12811387900355872,
+    "avg_f1": 0.20826714926312145,
+    "n_samples": 50,
+    "confusion_matrix": {
+      "quotation": {
+        "quotation": 12,
+        "compression": 2,
+        "inference": 0
+      },
+      "compression": {
+        "quotation": 9,
+        "compression": 5,
+        "inference": 0
+      },
+      "inference": {
+        "quotation": 6,
+        "compression": 0,
+        "inference": 1
+      }
+    }
+  }
+}

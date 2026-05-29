@@ -1,0 +1,26 @@
+{
+  "scorer": "trove_official",
+  "n_preds": 50,
+  "n_gold": 50,
+  "n_rows_scored": 50,
+  "trove_official": {
+    "macro_track_p": 0.06200396825396828,
+    "macro_track_r": 0.41812996031746025,
+    "macro_track_f1": 0.10799368777247287,
+    "macro_relation_p": 0.02926587301587301,
+    "macro_relation_r": 0.13549107142857142,
+    "macro_relation_f1": 0.04813471753295626,
+    "micro_track_p": 0.06200396825396828,
+    "micro_track_r": 0.41812996031746025,
+    "micro_track_f1": 0.10799368777247287,
+    "micro_relation_p": 0.02926587301587301,
+    "micro_relation_r": 0.13549107142857142,
+    "micro_relation_f1": 0.04813471753295626,
+    "avg_f1": 0.07806420265271458
+  },
+  "trove_official_info": {
+    "n_samples": 48,
+    "n_skipped_ground_zero": 0,
+    "stdout": "6.2,41.81,10.8,2.93,13.55,4.81,6.2,41.81,10.8,2.93,13.55,4.81,7.81,"
+  }
+}

@@ -60,10 +60,14 @@ def fig1_window_sweep():
 
 
 def fig2_cross_dataset():
-    """Unified color per method across subplots."""
-    fig, axes = plt.subplots(1, 2, figsize=(11, 5.5))
+    """Unified color per method across subplots. 1x3 layout:
+    (a) LBC vs TROVE  — multi-doc vs single-doc grouped bars (finding A 维度 1)
+    (b) LBC vs WiCE   — single-doc grain reversal (finding A 镜像)
+    (c) ASQA          — VeriCite paradigm gap (finding B)
+    """
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5.2))
 
-    # --- Left: LBC + TROVE grouped bars ---
+    # --- (a) LBC + TROVE grouped bars ---
     ax = axes[0]
     methods = ["BM25", "BGE", "D&A-Sent", "Block-DNA"]
     lbc = np.array([0.1593, 0.0797, 0.1227, 0.1995]) * 100
@@ -71,40 +75,66 @@ def fig2_cross_dataset():
 
     x = np.arange(len(methods))
     w = 0.35
-    b1 = ax.bar(x - w/2, lbc, w, label="LBC (single long doc)", color="#90CAF9", edgecolor=C_BLOCK, linewidth=1.2)
-    b2 = ax.bar(x + w/2, trove, w, label="TROVE (multi-doc)", color="#A5D6A7", edgecolor=C_BM25, linewidth=1.2)
+    b1 = ax.bar(x - w/2, lbc, w, label="LBC（单文档 / 段落级 gold）",
+                color="#90CAF9", edgecolor=C_BLOCK, linewidth=1.2)
+    b2 = ax.bar(x + w/2, trove, w, label="TROVE（多文档 / 句级 gold）",
+                color="#A5D6A7", edgecolor=C_BM25, linewidth=1.2)
 
-    ax.bar_label(b1, fmt="%.1f%%", fontsize=9.5, padding=2)
-    ax.bar_label(b2, fmt="%.1f%%", fontsize=9.5, padding=2)
+    ax.bar_label(b1, fmt="%.1f", fontsize=9, padding=2)
+    ax.bar_label(b2, fmt="%.1f", fontsize=9, padding=2)
 
     ax.set_xticks(x)
-    ax.set_xticklabels(methods, fontsize=11)
-    ax.set_ylabel("Citation F1 (%)", fontsize=12)
-    ax.set_title("(a) LBC vs TROVE", fontsize=12, weight="bold")
-    ax.legend(fontsize=10.5, loc="upper center", bbox_to_anchor=(0.5, 1.0),
-              frameon=False, ncol=2, columnspacing=2.0, handletextpad=0.6)
+    ax.set_xticklabels(methods, fontsize=10)
+    ax.set_ylabel("Citation F1 (%)", fontsize=11)
+    ax.set_title("(a) LBC vs TROVE\n排名跨文档数翻转", fontsize=11, weight="bold")
+    ax.legend(fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, 1.0),
+              frameon=False, ncol=1, handletextpad=0.5)
     ax.set_ylim(0, 50)
 
-    # --- Right: ASQA ---
+    # --- (b) LBC vs WiCE grouped bars (新增：单文档内粒度镜像) ---
     ax = axes[1]
+    # Methods共有的：BM25 / D&A-Sent / Block-DNA（LBC 也有 BGE，但 WiCE 没跑 BGE，去掉 BGE 保持对齐）
+    methods_b = ["BM25", "D&A-Sent", "Block-DNA"]
+    lbc_b   = np.array([0.1593, 0.1227, 0.1995]) * 100   # LBC（段落级 gold）
+    wice_b  = np.array([0.6440, 0.4490, 0.0888]) * 100   # WiCE（句级 gold）
+
+    xb = np.arange(len(methods_b))
+    b3 = ax.bar(xb - w/2, lbc_b, w, label="LBC（单文档 / 段落级 gold）",
+                color="#90CAF9", edgecolor=C_BLOCK, linewidth=1.2)
+    b4 = ax.bar(xb + w/2, wice_b, w, label="WiCE（单文档 / 句级 gold）",
+                color="#FFCC80", edgecolor="#E65100", linewidth=1.2)
+
+    ax.bar_label(b3, fmt="%.1f", fontsize=9, padding=2)
+    ax.bar_label(b4, fmt="%.1f", fontsize=9, padding=2)
+
+    ax.set_xticks(xb)
+    ax.set_xticklabels(methods_b, fontsize=10)
+    ax.set_ylabel("Citation F1 (%)", fontsize=11)
+    ax.set_title("(b) LBC vs WiCE\n同单文档内 gold 粒度翻转", fontsize=11, weight="bold")
+    ax.legend(fontsize=8.5, loc="upper center", bbox_to_anchor=(0.5, 1.0),
+              frameon=False, ncol=1, handletextpad=0.5)
+    ax.set_ylim(0, 75)
+
+    # --- (c) ASQA ---
+    ax = axes[2]
     methods_asqa = ["Listwise", "Block-DNA", "BM25", "VeriCite"]
     vals_asqa = [20.3, 33.4, 35.0, 70.1]
     colors = [C_LISTWISE, C_BLOCK, C_BM25, C_VERICITE]
 
     bars = ax.bar(methods_asqa, vals_asqa, color=colors, edgecolor="white", linewidth=0.8)
-    ax.bar_label(bars, fmt="%.1f%%", fontsize=10.5, padding=3)
+    ax.bar_label(bars, fmt="%.1f", fontsize=10, padding=3)
 
     ax.axvline(2.5, color="gray", linestyle=":", linewidth=1.5, alpha=0.7)
-    # 范式标签放在 y 轴顶部，避开柱顶数据标签
-    ax.text(1, 88, "Decoupled", ha="center", fontsize=10.5, color="#333", style="italic")
-    ax.text(3, 88, "Coupled", ha="center", fontsize=10.5, color=C_VERICITE, weight="bold", style="italic")
+    ax.text(1, 88, "Decoupled", ha="center", fontsize=10, color="#333", style="italic")
+    ax.text(3, 88, "Coupled", ha="center", fontsize=10, color=C_VERICITE, weight="bold", style="italic")
 
-    ax.set_ylabel("Citation F1 (%)", fontsize=12)
-    ax.set_title("(b) ASQA (ALCE scorer)", fontsize=12, weight="bold")
+    ax.set_ylabel("Citation F1 (%)", fontsize=11)
+    ax.set_title("(c) ASQA\n跨范式差距", fontsize=11, weight="bold")
     ax.set_ylim(0, 95)
+    ax.tick_params(axis="x", labelsize=10)
 
-    fig.suptitle("Method Performance Across Datasets", fontsize=14, weight="bold", y=0.98)
-    fig.tight_layout(rect=[0, 0, 1, 0.92])
+    fig.suptitle("Method Performance Across Datasets", fontsize=14, weight="bold", y=0.99)
+    fig.tight_layout(rect=[0, 0, 1, 0.93])
     fig.savefig(OUT / "fig2_cross_dataset.pdf")
     fig.savefig(OUT / "fig2_cross_dataset.png")
     plt.close(fig)

@@ -1,6 +1,6 @@
 """Dynamic-weight fusion of (sim, nli, jsd) signals.
 
-Routing rules (from plan.md §5.3):
+Routing rules:
   * Sim high              → balanced average (all three signals agree-ish)
   * Sim low + NLI high    → NLI dominates (paraphrase/inference case)
   * Both low              → JSD takes over (semantic mismatch but logit shift)
